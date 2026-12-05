@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Couch Bro voice test</title>
 <style>
+  * { touch-action: manipulation; }
+  #log { color: #f5c542; font-size: 14px; min-height: 18px; margin: 8px 0; }
+  #def { margin-top: 10px; height: 44px; padding: 0 16px; border-radius: 10px; border: none; background: #2a5; color: #fff; font-size: 16px; }
   body { font-family: -apple-system, system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 16px; }
   h1 { font-size: 20px; margin: 0 0 12px; }
   textarea { width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid #444; background: #222; color: #eee; }
@@ -17,13 +20,32 @@
 </style>
 </head>
 <body>
-<h1>Couch Bro voice test</h1>
+<h1>Couch Bro voice test <span style="color:#888;font-size:14px">v2</span></h1>
 <textarea id="text" rows="2">Yo, there you are! Sit down, the Niners are on. Did you bring the snacks?</textarea>
 <label><input type="checkbox" id="enOnly" checked> English only</label>
+<button id="def">Play with default voice</button>
+<div id="log"></div>
 <div id="count">Loading voices...</div>
 <div id="list"></div>
 <script>
 const synth = window.speechSynthesis;
+let current; // keep a reference so Safari doesn't drop it
+function log(t) { document.getElementById('log').textContent = t; }
+function say(v) {
+  if (!synth) { log('This browser has no speech support'); return; }
+  const go = () => {
+    const u = new SpeechSynthesisUtterance(document.getElementById('text').value);
+    if (v) { u.voice = v; u.lang = v.lang; }
+    u.onstart = () => log('Speaking: ' + (v ? v.name : 'default voice'));
+    u.onend = () => log('Done');
+    u.onerror = (e) => log('Error: ' + e.error);
+    current = u;
+    synth.resume();
+    synth.speak(u);
+    log('Asked to speak: ' + (v ? v.name : 'default voice'));
+  };
+  if (synth.speaking || synth.pending) { synth.cancel(); setTimeout(go, 150); } else go();
+}
 function render() {
   const enOnly = document.getElementById('enOnly').checked;
   let voices = synth.getVoices();
@@ -37,12 +59,7 @@ function render() {
     row.className = 'v';
     const b = document.createElement('button');
     b.textContent = 'Play';
-    b.onclick = () => {
-      synth.cancel();
-      const u = new SpeechSynthesisUtterance(document.getElementById('text').value);
-      u.voice = v; u.lang = v.lang;
-      synth.speak(u);
-    };
+    b.onclick = () => say(v);
     const info = document.createElement('div');
     info.innerHTML = '<div class="name"></div><div class="meta"></div>';
     info.querySelector('.name').textContent = v.name;
@@ -53,6 +70,7 @@ function render() {
 }
 synth.onvoiceschanged = render;
 document.getElementById('enOnly').onchange = render;
+document.getElementById('def').onclick = () => say(null);
 render();
 setTimeout(render, 1000);
 </script>
