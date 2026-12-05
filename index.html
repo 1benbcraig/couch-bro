@@ -7,6 +7,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Couch Bro">
+<link rel="apple-touch-icon" href="couch-bro-icon.png">
+<link rel="icon" href="couch-bro-icon.png">
 <title>Couch Bro</title>
 <style>
   html, body { margin: 0; height: 100%; background: #111; color: #ddd; font-family: -apple-system, system-ui, sans-serif; overflow: hidden; }
@@ -15,30 +17,36 @@
   #panel input { width: min(90vw, 420px); font-size: 17px; padding: 12px; border-radius: 10px; border: 1px solid #555; background: #222; color: #fff; }
   #panel label { width: min(90vw, 420px); font-size: 14px; color: #aaa; }
   button { font-size: 20px; padding: 14px 28px; border-radius: 12px; border: 0; background: #f5c542; color: #111; font-weight: 600; }
-  #status { position: fixed; left: 0; right: 0; bottom: max(10px, env(safe-area-inset-bottom)); text-align: center; font-size: 13px; color: #888; padding: 0 12px; }
+  #status { position: fixed; left: 0; right: 0; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 66px); text-align: center; font-size: 13px; color: #888; padding: 0 12px; }
   #turn { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 0; right: 0; text-align: center; font-size: 14px; color: #888; display: none; }
   @media (orientation: portrait) { #turn { display: block; } }
-  #mute { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 10px; font-size: 14px; padding: 8px 14px; background: #333; color: #ccc; display: none; }
-  #mute.on { background: #c33; color: #fff; }
-  #stop { position: fixed; top: max(10px, env(safe-area-inset-top)); right: 10px; font-size: 14px; padding: 8px 14px; background: #333; color: #ccc; display: none; }
+  #menuBtn { z-index: 5; position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); right: max(14px, env(safe-area-inset-right)); width: 60px; height: 60px; padding: 0; font-size: 30px; line-height: 1; border-radius: 30px; background: #333; color: #ddd; display: none; }
+  #menu { z-index: 6; position: fixed; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 70px); right: max(14px, env(safe-area-inset-right)); background: #222; border: 1px solid #444; border-radius: 14px; overflow: hidden; display: none; flex-direction: column; min-width: 200px; }
+  #menu button { background: none; color: #eee; border-radius: 0; text-align: left; font-size: 19px; font-weight: 500; padding: 18px 22px; }
+  #menu button + button { border-top: 1px solid #444; }
+  #muteItem.on { color: #f5c542; }
 </style>
 </head>
 <body>
 <svg id="face" viewBox="0 0 700 400" preserveAspectRatio="xMidYMid meet">
-  <g id="eyeL" transform="translate(230 160)">
-    <ellipse id="whiteL" rx="55" ry="60" fill="#fff"/>
-    <circle id="pupilL" r="22" fill="#111"/>
+  <g id="eyeL" transform="translate(170 115)">
+    <ellipse id="whiteL" rx="70" ry="76" fill="#fff"/>
+    <circle id="pupilL" r="28" fill="#111"/>
   </g>
-  <g id="eyeR" transform="translate(470 160)">
-    <ellipse id="whiteR" rx="55" ry="60" fill="#fff"/>
-    <circle id="pupilR" r="22" fill="#111"/>
+  <g id="eyeR" transform="translate(530 115)">
+    <ellipse id="whiteR" rx="70" ry="76" fill="#fff"/>
+    <circle id="pupilR" r="28" fill="#111"/>
   </g>
   <path id="mouth" d="" fill="#c33" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
 </svg>
 
 <div id="turn">Turn your phone sideways</div>
-<button id="mute">Mute mic</button>
-<button id="stop">Hang up</button>
+<button id="menuBtn" aria-label="Menu">&#8943;</button>
+<div id="menu">
+  <button id="muteItem">Mute mic</button>
+  <button id="debugItem">Hide debug info</button>
+  <button id="hangItem">Hang up</button>
+</div>
 <div id="status">Not connected</div>
 
 <div id="panel">
@@ -83,21 +91,21 @@ function draw(now) {
 
   // where the eyes look
   if (now > lookT) {
-    if (agentState === 'thinking') { lookX = 10; lookY = -22; }
-    else { lookX = (Math.random() - .5) * 24; lookY = (Math.random() - .5) * 12; }
+    if (agentState === 'thinking') { lookX = 13; lookY = -28; }
+    else { lookX = (Math.random() - .5) * 30; lookY = (Math.random() - .5) * 15; }
     lookT = now + (agentState === 'thinking' ? 400 : 1500 + Math.random() * 2000);
   }
 
   const wide = agentState === 'listening' ? 1.1 : 1;
   for (const s of ['L', 'R']) {
-    $('white' + s).setAttribute('ry', String(60 * wide * blink + 2));
+    $('white' + s).setAttribute('ry', String(76 * wide * blink + 2));
     $('pupil' + s).setAttribute('cx', String(lookX));
     $('pupil' + s).setAttribute('cy', String(lookY));
-    $('pupil' + s).setAttribute('r', blink < 1 ? '0' : '22');
+    $('pupil' + s).setAttribute('r', blink < 1 ? '0' : '28');
   }
 
   // mouth: a smile line that opens with the voice
-  const w = 110, y = 290, open = 6 + mouthOpen * 70;
+  const w = 175, y = 305, open = 6 + mouthOpen * 75;
   $('mouth').setAttribute('d',
     `M ${350 - w} ${y} Q 350 ${y + 25} ${350 + w} ${y} Q 350 ${y + 25 + open} ${350 - w} ${y} Z`);
 
@@ -142,12 +150,12 @@ $('start').onclick = async () => {
     room.on(RoomEvent.ParticipantAttributesChanged, (changed, participant) => {
       if (changed['lk.agent.state']) {
         agentState = changed['lk.agent.state'];
-        status('Bot is ' + agentState + (analyser ? (analyserHeard ? ' (mouth: voice)' : ' (mouth: LiveKit level)') : ' (mouth: LiveKit level)'));
+        status((muted ? 'Mic off. ' : '') + 'Bot is ' + agentState + (analyser ? (analyserHeard ? ' (mouth: voice)' : ' (mouth: LiveKit level)') : ' (mouth: LiveKit level)'));
       }
     });
     room.on(RoomEvent.ParticipantConnected, (p) => status('Joined: ' + p.identity));
     room.on(RoomEvent.ParticipantDisconnected, (p) => status('Bot left: ' + p.identity));
-    room.on(RoomEvent.Disconnected, (reason) => { status('Disconnected (' + reason + ')'); $('panel').style.display = 'flex'; $('stop').style.display = 'none'; $('mute').style.display = 'none'; });
+    room.on(RoomEvent.Disconnected, (reason) => { status('Disconnected (' + reason + ')'); $('panel').style.display = 'flex'; $('menuBtn').style.display = 'none'; closeMenu(); setMuted(false, true); });
     room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
       if (!room.canPlaybackAudio) status('Tap the screen to turn on sound');
     });
@@ -157,8 +165,7 @@ $('start').onclick = async () => {
     await room.connect(serverUrl, participantToken);
     await room.localParticipant.setMicrophoneEnabled(true);
     await room.startAudio();
-    $('stop').style.display = 'block';
-    $('mute').style.display = 'block';
+    $('menuBtn').style.display = 'block';
     status('Connected. Waiting for the bot to join...');
     setTimeout(() => {
       if (room && room.remoteParticipants.size === 0)
@@ -171,16 +178,47 @@ $('start').onclick = async () => {
   }
 };
 
-$('stop').onclick = () => room && room.disconnect();
 let muted = false;
-$('mute').onclick = async (e) => {
+function closeMenu() { $('menu').style.display = 'none'; }
+$('menuBtn').onclick = (e) => {
   e.stopPropagation();
-  if (!room) return;
-  muted = !muted;
-  await room.localParticipant.setMicrophoneEnabled(!muted);
-  $('mute').textContent = muted ? 'Mic off, tap to unmute' : 'Mute mic';
-  $('mute').classList.toggle('on', muted);
+  $('menu').style.display = $('menu').style.display === 'flex' ? 'none' : 'flex';
 };
+$('menu').onclick = (e) => e.stopPropagation();
+document.addEventListener('click', closeMenu);
+async function setMuted(m, uiOnly) {
+  muted = m;
+  if (!uiOnly && room) await room.localParticipant.setMicrophoneEnabled(!muted);
+  $('muteItem').textContent = muted ? 'Unmute mic' : 'Mute mic';
+  $('muteItem').classList.toggle('on', muted);
+  if (!uiOnly) status(muted ? 'Mic off. Couch Bro can\'t hear you.' : 'Mic on');
+}
+$('muteItem').onclick = async () => { closeMenu(); await setMuted(!muted); };
+let showDebug = localStorage.getItem('cb_debug') !== 'off';
+function applyDebug() {
+  $('status').style.visibility = showDebug ? 'visible' : 'hidden';
+  $('debugItem').textContent = showDebug ? 'Hide debug info' : 'Show debug info';
+}
+applyDebug();
+$('debugItem').onclick = () => { closeMenu(); showDebug = !showDebug; localStorage.setItem('cb_debug', showDebug ? 'on' : 'off'); applyDebug(); };
+let hanging = false;
+function hangUp(e) {
+  if (e) { e.preventDefault(); e.stopPropagation(); }
+  if (hanging) return;
+  hanging = true;
+  closeMenu();
+  // show the end state right away, don't wait on LiveKit
+  $('menuBtn').style.display = 'none';
+  $('panel').style.display = 'flex';
+  status('Hung up');
+  const r = room;
+  try { r && r.localParticipant.setMicrophoneEnabled(false); } catch (_) {}
+  // if the disconnect stalls, reload the page, which always ends the call
+  const fallback = setTimeout(() => location.reload(), 2000);
+  Promise.resolve(r && r.disconnect()).then(() => clearTimeout(fallback)).catch(() => location.reload()).finally(() => { hanging = false; });
+}
+$('hangItem').addEventListener('pointerup', hangUp);
+$('hangItem').onclick = hangUp;
 </script>
 </body>
 </html>
