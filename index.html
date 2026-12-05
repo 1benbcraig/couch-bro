@@ -45,7 +45,7 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 7</div>
+  <div id="version">Version 8 (OpenAI)</div>
   <button id="muteItem">Mute mic</button>
   <button id="debugItem">Hide debug info</button>
   <button id="hangItem">Hang up</button>
@@ -53,30 +53,29 @@
 <div id="status">Not connected</div>
 
 <div id="panel">
-  <label for="tokenId">Development token server ID (from LiveKit project Settings)</label>
-  <input id="tokenId" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="token server ID">
-  <label for="agentName">Agent name (leave blank to try without one)</label>
-  <input id="agentName" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="agent name, optional">
+  <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
+  <input id="helperUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
+  <label for="code">Access code (the word you made up)</label>
+  <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="access code">
+  <label for="voice">Voice</label>
+  <input id="voice" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="cedar">
   <button id="start">Start talking</button>
 </div>
 
 <script type="module">
-import { Room, RoomEvent, Track, TokenSource } from './livekit-client.esm.mjs';
-
 const $ = (id) => document.getElementById(id);
-const params = new URLSearchParams(location.search);
-$('tokenId').value = params.get('id') || localStorage.getItem('cb_tokenId') || '';
-$('agentName').value = params.get('agent') || localStorage.getItem('cb_agentName') || 'assistant-36D';
+$('helperUrl').value = localStorage.getItem('cb_helper') || '';
+$('code').value = localStorage.getItem('cb_code') || '';
+$('voice').value = localStorage.getItem('cb_voice') || 'cedar';
 
 const status = (msg) => { $('status').textContent = msg; console.log('[couchbro]', msg); };
 
-let room = null, analyser = null, audioCtx = null, agentState = 'connecting';
-let analyserHeard = false;
+let pc = null, dc = null, micStream = null, analyser = null, audioCtx = null, agentState = 'connecting';
 let mouthOpen = 0, blink = 1, nextBlink = performance.now() + 2500, lookX = 0, lookY = 0, lookT = 0;
+const audioEl = new Audio(); audioEl.autoplay = true; audioEl.playsInline = true;
 
 // ---- face drawing ----
 function draw(now) {
-  // mouth level: analyser on the bot's voice, else LiveKit's own speaking level
   let level = 0;
   if (analyser) {
     const buf = new Uint8Array(analyser.fftSize);
@@ -84,21 +83,15 @@ function draw(now) {
     let sum = 0; for (const v of buf) { const d = (v - 128) / 128; sum += d * d; }
     level = Math.min(1, Math.sqrt(sum / buf.length) * 6);
   }
-  if (room) for (const p of room.remoteParticipants.values()) level = Math.max(level, Math.min(1, (p.audioLevel || 0) * 3));
-  if (level < 0.06) level = 0;               // ignore background hiss
-  if (analyser && level > 0.06) analyserHeard = true;
-  mouthOpen += (level - mouthOpen) * (level > mouthOpen ? 0.7 : 0.3); // open fast, close a bit slower
+  if (level < 0.06) level = 0;
+  mouthOpen += (level - mouthOpen) * (level > mouthOpen ? 0.7 : 0.3);
 
-  // blinking
   if (now > nextBlink) { blink = 0; setTimeout(() => blink = 1, 120); nextBlink = now + 2000 + Math.random() * 4000; }
-
-  // where the eyes look
   if (now > lookT) {
     if (agentState === 'thinking') { lookX = 13; lookY = -28; }
     else { lookX = (Math.random() - .5) * 30; lookY = (Math.random() - .5) * 15; }
     lookT = now + (agentState === 'thinking' ? 400 : 1500 + Math.random() * 2000);
   }
-
   const wide = agentState === 'listening' ? 1.1 : 1;
   for (const s of ['L', 'R']) {
     $('white' + s).setAttribute('ry', String(76 * wide * blink + 2));
@@ -106,80 +99,97 @@ function draw(now) {
     $('pupil' + s).setAttribute('cy', String(lookY));
     $('pupil' + s).setAttribute('r', blink < 1 ? '0' : '28');
   }
-
-  // mouth: a smile line that opens with the voice
   const w = 175, y = 305, open = 6 + mouthOpen * 75;
   $('mouth').setAttribute('d',
     `M ${350 - w} ${y} Q 350 ${y + 25} ${350 + w} ${y} Q 350 ${y + 25 + open} ${350 - w} ${y} Z`);
-
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
 
-// ---- connect ----
+function setState(s) { agentState = s; status((muted ? 'Mic off. ' : '') + 'Couch Bro is ' + s); }
+
+// ---- connect straight to OpenAI ----
 $('start').onclick = async () => {
-  const tokenId = $('tokenId').value.trim();
-  const agentName = $('agentName').value.trim();
-  if (!tokenId) { status('Paste the token server ID first'); return; }
-  localStorage.setItem('cb_tokenId', tokenId);
-  localStorage.setItem('cb_agentName', agentName);
+  const helper = $('helperUrl').value.trim().replace(/\/+$/, '');
+  const code = $('code').value.trim();
+  const voice = $('voice').value.trim() || 'cedar';
+  if (!helper.startsWith('https://')) { status('Paste the helper address first'); return; }
+  if (!code) { status('Type your access code first'); return; }
+  localStorage.setItem('cb_helper', helper);
+  localStorage.setItem('cb_code', code);
+  localStorage.setItem('cb_voice', voice);
   $('panel').style.display = 'none';
 
   try {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     await audioCtx.resume();
+    audioEl.play().catch(() => {});
 
-    status('Getting a token...');
-    const source = TokenSource.developmentTokenServer(tokenId);
-    const opts = { roomName: 'couchbro-' + Math.random().toString(36).slice(2, 8), participantName: 'Ben' };
-    if (agentName) opts.agentName = agentName;
-    const { serverUrl, participantToken } = await source.fetch(opts);
+    status('Getting a short-lived key from the helper...');
+    const tr = await fetch(helper, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, voice }) });
+    const tj = await tr.json().catch(() => ({}));
+    if (!tr.ok || !tj.key) throw new Error('Helper said: ' + (tj.error || tr.status));
 
-    room = new Room();
-    room.on(RoomEvent.TrackSubscribed, (track, pub, participant) => {
-      if (track.kind !== Track.Kind.Audio) return;
-      const el = track.attach();
-      el.playsInline = true;
-      document.body.appendChild(el);
+    pc = new RTCPeerConnection();
+    pc.ontrack = (e) => {
+      audioEl.srcObject = e.streams[0];
       try {
-        const src = audioCtx.createMediaStreamSource(new MediaStream([track.mediaStreamTrack]));
+        const src = audioCtx.createMediaStreamSource(e.streams[0]);
         analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
         analyser.smoothingTimeConstant = 0;
         src.connect(analyser);
-      } catch (e) { console.warn('analyser failed, using speaking level instead', e); }
-      status('Bot connected: ' + participant.identity);
-    });
-    room.on(RoomEvent.ParticipantAttributesChanged, (changed, participant) => {
-      if (changed['lk.agent.state']) {
-        agentState = changed['lk.agent.state'];
-        status((muted ? 'Mic off. ' : '') + 'Bot is ' + agentState + (analyser ? (analyserHeard ? ' (mouth: voice)' : ' (mouth: LiveKit level)') : ' (mouth: LiveKit level)'));
-      }
-    });
-    room.on(RoomEvent.ParticipantConnected, (p) => status('Joined: ' + p.identity));
-    room.on(RoomEvent.ParticipantDisconnected, (p) => status('Bot left: ' + p.identity));
-    room.on(RoomEvent.Disconnected, (reason) => { status('Disconnected (' + reason + ')'); $('panel').style.display = 'flex'; $('menuBtn').style.display = 'none'; closeMenu(); setMuted(false, true); });
-    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
-      if (!room.canPlaybackAudio) status('Tap the screen to turn on sound');
-    });
-    document.body.addEventListener('click', () => room && room.startAudio(), { passive: true });
+      } catch (err) { console.warn('mouth analyser failed', err); }
+    };
+    pc.onconnectionstatechange = () => {
+      if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) endCall('Disconnected (' + pc.connectionState + ')');
+    };
 
-    status('Connecting...');
-    await room.connect(serverUrl, participantToken);
-    await room.localParticipant.setMicrophoneEnabled(true);
-    await room.startAudio();
+    status('Turning on the mic...');
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    pc.addTrack(micStream.getTracks()[0]);
+
+    dc = pc.createDataChannel('oai-events');
+    dc.onmessage = (e) => {
+      let ev; try { ev = JSON.parse(e.data); } catch (_) { return; }
+      switch (ev.type) {
+        case 'input_audio_buffer.speech_started': setState('listening'); break;
+        case 'input_audio_buffer.speech_stopped': setState('thinking'); break;
+        case 'output_audio_buffer.started': setState('speaking'); break;
+        case 'output_audio_buffer.stopped': setState('idle'); break;
+        case 'error': status('OpenAI error: ' + (ev.error && ev.error.message)); break;
+      }
+    };
+    dc.onopen = () => setState('idle');
+
+    status('Connecting to OpenAI...');
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    const sr = await fetch('https://api.openai.com/v1/realtime/calls', {
+      method: 'POST', body: offer.sdp,
+      headers: { 'Authorization': 'Bearer ' + tj.key, 'Content-Type': 'application/sdp' },
+    });
+    if (!sr.ok) throw new Error('OpenAI said ' + sr.status + ': ' + (await sr.text()).slice(0, 200));
+    await pc.setRemoteDescription({ type: 'answer', sdp: await sr.text() });
     $('menuBtn').style.display = 'block';
-    status('Connected. Waiting for the bot to join...');
-    setTimeout(() => {
-      if (room && room.remoteParticipants.size === 0)
-        status('Still no bot after 15 seconds. Check the agent is deployed, and try adding its agent name.');
-    }, 15000);
   } catch (e) {
     console.error(e);
-    status('Error: ' + (e && e.message ? e.message : String(e)));
-    $('panel').style.display = 'flex';
+    endCall('Error: ' + (e && e.message ? e.message : String(e)));
   }
 };
+document.body.addEventListener('click', () => audioEl.play().catch(() => {}), { passive: true });
+
+function endCall(msg) {
+  try { dc && dc.close(); } catch (_) {}
+  try { pc && pc.close(); } catch (_) {}
+  try { micStream && micStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+  pc = dc = micStream = analyser = null;
+  agentState = 'idle';
+  $('panel').style.display = 'flex';
+  $('menuBtn').style.display = 'none';
+  closeMenu(); setMuted(false, true);
+  status(msg);
+}
 
 let muted = false;
 function closeMenu() { $('menu').style.display = 'none'; }
@@ -189,14 +199,14 @@ $('menuBtn').onclick = (e) => {
 };
 $('menu').onclick = (e) => e.stopPropagation();
 document.addEventListener('click', closeMenu);
-async function setMuted(m, uiOnly) {
+function setMuted(m, uiOnly) {
   muted = m;
-  if (!uiOnly && room) await room.localParticipant.setMicrophoneEnabled(!muted);
+  if (!uiOnly && micStream) micStream.getTracks().forEach(t => t.enabled = !muted);
   $('muteItem').textContent = muted ? 'Unmute mic' : 'Mute mic';
   $('muteItem').classList.toggle('on', muted);
   if (!uiOnly) status(muted ? 'Mic off. Couch Bro can\'t hear you.' : 'Mic on');
 }
-$('muteItem').onclick = async () => { closeMenu(); await setMuted(!muted); };
+$('muteItem').onclick = () => { closeMenu(); setMuted(!muted); };
 let showDebug = localStorage.getItem('cb_debug') !== 'off';
 function applyDebug() {
   $('status').style.visibility = showDebug ? 'visible' : 'hidden';
@@ -204,22 +214,7 @@ function applyDebug() {
 }
 applyDebug();
 $('debugItem').onclick = () => { closeMenu(); showDebug = !showDebug; localStorage.setItem('cb_debug', showDebug ? 'on' : 'off'); applyDebug(); };
-let hanging = false;
-function hangUp(e) {
-  if (e) { e.preventDefault(); e.stopPropagation(); }
-  if (hanging) return;
-  hanging = true;
-  closeMenu();
-  // show the end state right away, don't wait on LiveKit
-  $('menuBtn').style.display = 'none';
-  $('panel').style.display = 'flex';
-  status('Hung up');
-  const r = room;
-  try { r && r.localParticipant.setMicrophoneEnabled(false); } catch (_) {}
-  // if the disconnect stalls, reload the page, which always ends the call
-  const fallback = setTimeout(() => location.reload(), 2000);
-  Promise.resolve(r && r.disconnect()).then(() => clearTimeout(fallback)).catch(() => location.reload()).finally(() => { hanging = false; });
-}
+function hangUp(e) { if (e) { e.preventDefault(); e.stopPropagation(); } endCall('Hung up'); }
 $('hangItem').addEventListener('pointerup', hangUp);
 $('hangItem').onclick = hangUp;
 </script>
