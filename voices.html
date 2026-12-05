@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Couch Bro voice test</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  textarea { width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid #444; background: #222; color: #eee; }
+  #count { color: #888; font-size: 14px; margin: 10px 0; }
+  .v { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #333; }
+  .v button { flex: none; width: 56px; height: 44px; border-radius: 10px; border: none; background: #333; color: #eee; font-size: 16px; }
+  .name { font-size: 17px; }
+  .meta { color: #888; font-size: 13px; }
+  label { display: inline-flex; align-items: center; gap: 6px; color: #aaa; font-size: 14px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Couch Bro voice test</h1>
+<textarea id="text" rows="2">Yo, there you are! Sit down, the Niners are on. Did you bring the snacks?</textarea>
+<label><input type="checkbox" id="enOnly" checked> English only</label>
+<div id="count">Loading voices...</div>
+<div id="list"></div>
+<script>
+const synth = window.speechSynthesis;
+function render() {
+  const enOnly = document.getElementById('enOnly').checked;
+  let voices = synth.getVoices();
+  if (enOnly) voices = voices.filter(v => v.lang.toLowerCase().startsWith('en'));
+  voices.sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name));
+  document.getElementById('count').textContent = voices.length + ' voices this page can use';
+  const list = document.getElementById('list');
+  list.innerHTML = '';
+  for (const v of voices) {
+    const row = document.createElement('div');
+    row.className = 'v';
+    const b = document.createElement('button');
+    b.textContent = 'Play';
+    b.onclick = () => {
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(document.getElementById('text').value);
+      u.voice = v; u.lang = v.lang;
+      synth.speak(u);
+    };
+    const info = document.createElement('div');
+    info.innerHTML = '<div class="name"></div><div class="meta"></div>';
+    info.querySelector('.name').textContent = v.name;
+    info.querySelector('.meta').textContent = v.lang + (v.localService ? ' · on the phone' : ' · online') + (v.default ? ' · default' : '');
+    row.append(b, info);
+    list.append(row);
+  }
+}
+synth.onvoiceschanged = render;
+document.getElementById('enOnly').onchange = render;
+render();
+setTimeout(render, 1000);
+</script>
+</body>
+</html>
