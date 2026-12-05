@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Couch Bro</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font-family: -apple-system, system-ui, sans-serif; overflow: hidden; }
+  #face { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #panel { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; background: rgba(0,0,0,.85); padding: 24px; }
+  #panel input { width: min(90vw, 420px); font-size: 17px; padding: 12px; border-radius: 10px; border: 1px solid #555; background: #222; color: #fff; }
+  #panel label { width: min(90vw, 420px); font-size: 14px; color: #aaa; }
+  button { font-size: 20px; padding: 14px 28px; border-radius: 12px; border: 0; background: #f5c542; color: #111; font-weight: 600; }
+  #status { position: fixed; left: 0; right: 0; bottom: max(10px, env(safe-area-inset-bottom)); text-align: center; font-size: 13px; color: #888; padding: 0 12px; }
+  #stop { position: fixed; top: max(10px, env(safe-area-inset-top)); right: 10px; font-size: 14px; padding: 8px 14px; background: #333; color: #ccc; display: none; }
+</style>
+</head>
+<body>
+<svg id="face" viewBox="0 0 400 700" preserveAspectRatio="xMidYMid meet">
+  <g id="eyeL" transform="translate(130 280)">
+    <ellipse id="whiteL" rx="55" ry="60" fill="#fff"/>
+    <circle id="pupilL" r="22" fill="#111"/>
+  </g>
+  <g id="eyeR" transform="translate(270 280)">
+    <ellipse id="whiteR" rx="55" ry="60" fill="#fff"/>
+    <circle id="pupilR" r="22" fill="#111"/>
+  </g>
+  <path id="mouth" d="" fill="#c33" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+</svg>
+
+<button id="stop">Hang up</button>
+<div id="status">Not connected</div>
+
+<div id="panel">
+  <label for="tokenId">Development token server ID (from LiveKit project Settings)</label>
+  <input id="tokenId" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="token server ID">
+  <label for="agentName">Agent name (leave blank to try without one)</label>
+  <input id="agentName" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="agent name, optional">
+  <button id="start">Start talking</button>
+</div>
+
+<script type="module">
+import { Room, RoomEvent, Track, TokenSource } from './livekit-client.esm.mjs';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+$('tokenId').value = params.get('id') || localStorage.getItem('cb_tokenId') || '';
+$('agentName').value = params.get('agent') || localStorage.getItem('cb_agentName') || '';
+
+const status = (msg) => { $('status').textContent = msg; console.log('[couchbro]', msg); };
+
+let room = null, analyser = null, audioCtx = null, agentState = 'connecting';
+let mouthOpen = 0, blink = 1, nextBlink = performance.now() + 2500, lookX = 0, lookY = 0, lookT = 0;
+
+// ---- face drawing ----
+function draw(now) {
+  // mouth level: analyser on the bot's voice, else LiveKit's own speaking level
+  let level = 0;
+  if (analyser) {
+    const buf = new Uint8Array(analyser.fftSize);
+    analyser.getByteTimeDomainData(buf);
+    let sum = 0; for (const v of buf) { const d = (v - 128) / 128; sum += d * d; }
+    level = Math.min(1, Math.sqrt(sum / buf.length) * 6);
+  }
+  if (room) for (const p of room.remoteParticipants.values()) level = Math.max(level, Math.min(1, (p.audioLevel || 0) * 3));
+  mouthOpen += (level - mouthOpen) * 0.35;
+
+  // blinking
+  if (now > nextBlink) { blink = 0; setTimeout(() => blink = 1, 120); nextBlink = now + 2000 + Math.random() * 4000; }
+
+  // where the eyes look
+  if (now > lookT) {
+    if (agentState === 'thinking') { lookX = 10; lookY = -22; }
+    else { lookX = (Math.random() - .5) * 24; lookY = (Math.random() - .5) * 12; }
+    lookT = now + (agentState === 'thinking' ? 400 : 1500 + Math.random() * 2000);
+  }
+
+  const wide = agentState === 'listening' ? 1.1 : 1;
+  for (const s of ['L', 'R']) {
+    $('white' + s).setAttribute('ry', String(60 * wide * blink + 2));
+    $('pupil' + s).setAttribute('cx', String(lookX));
+    $('pupil' + s).setAttribute('cy', String(lookY));
+    $('pupil' + s).setAttribute('r', blink < 1 ? '0' : '22');
+  }
+
+  // mouth: a smile line that opens with the voice
+  const w = 90, y = 480, open = 6 + mouthOpen * 70;
+  $('mouth').setAttribute('d',
+    `M ${200 - w} ${y} Q 200 ${y + 25} ${200 + w} ${y} Q 200 ${y + 25 + open} ${200 - w} ${y} Z`);
+
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+// ---- connect ----
+$('start').onclick = async () => {
+  const tokenId = $('tokenId').value.trim();
+  const agentName = $('agentName').value.trim();
+  if (!tokenId) { status('Paste the token server ID first'); return; }
+  localStorage.setItem('cb_tokenId', tokenId);
+  localStorage.setItem('cb_agentName', agentName);
+  $('panel').style.display = 'none';
+
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    await audioCtx.resume();
+
+    status('Getting a token...');
+    const source = TokenSource.developmentTokenServer(tokenId);
+    const opts = { roomName: 'couchbro-' + Math.random().toString(36).slice(2, 8), participantName: 'Ben' };
+    if (agentName) opts.agentName = agentName;
+    const { serverUrl, participantToken } = await source.fetch(opts);
+
+    room = new Room();
+    room.on(RoomEvent.TrackSubscribed, (track, pub, participant) => {
+      if (track.kind !== Track.Kind.Audio) return;
+      const el = track.attach();
+      el.playsInline = true;
+      document.body.appendChild(el);
+      try {
+        const src = audioCtx.createMediaStreamSource(new MediaStream([track.mediaStreamTrack]));
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+      } catch (e) { console.warn('analyser failed, using speaking level instead', e); }
+      status('Bot connected: ' + participant.identity);
+    });
+    room.on(RoomEvent.ParticipantAttributesChanged, (changed, participant) => {
+      if (changed['lk.agent.state']) { agentState = changed['lk.agent.state']; status('Bot is ' + agentState); }
+    });
+    room.on(RoomEvent.ParticipantConnected, (p) => status('Joined: ' + p.identity));
+    room.on(RoomEvent.ParticipantDisconnected, (p) => status('Bot left: ' + p.identity));
+    room.on(RoomEvent.Disconnected, (reason) => { status('Disconnected (' + reason + ')'); $('panel').style.display = 'flex'; $('stop').style.display = 'none'; });
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      if (!room.canPlaybackAudio) status('Tap the screen to turn on sound');
+    });
+    document.body.addEventListener('click', () => room && room.startAudio(), { passive: true });
+
+    status('Connecting...');
+    await room.connect(serverUrl, participantToken);
+    await room.localParticipant.setMicrophoneEnabled(true);
+    await room.startAudio();
+    $('stop').style.display = 'block';
+    status('Connected. Waiting for the bot to join...');
+    setTimeout(() => {
+      if (room && room.remoteParticipants.size === 0)
+        status('Still no bot after 15 seconds. Check the agent is deployed, and try adding its agent name.');
+    }, 15000);
+  } catch (e) {
+    console.error(e);
+    status('Error: ' + (e && e.message ? e.message : String(e)));
+    $('panel').style.display = 'flex';
+  }
+};
+
+$('stop').onclick = () => room && room.disconnect();
+</script>
+</body>
+</html>
