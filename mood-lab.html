@@ -9,7 +9,14 @@
   #wrap { display: flex; flex-wrap: wrap; min-height: 100vh; }
   #stage { flex: 1 1 420px; position: sticky; top: 0; height: 50vh; min-height: 260px; }
   @media (min-width: 900px) { #stage { height: 100vh; } }
-  #face { width: 100%; height: 100%; display: block; transition: background .4s; }
+  #stage { display: flex; align-items: center; justify-content: center; background: #000; }
+  #phone { position: relative; width: 100%; height: 100%; overflow: hidden; }
+  #stage.iphone #phone { border: 10px solid #3a3a3a; border-radius: 46px; box-sizing: content-box; }
+  #island { display: none; position: absolute; left: 10px; top: 50%; width: 30px; height: 110px; margin-top: -55px; background: #000; border-radius: 15px; z-index: 2; }
+  #stage.iphone #island { display: block; }
+  #dots { display: none; position: absolute; right: 18px; bottom: 12px; color: #ddd; font-size: 26px; z-index: 2; }
+  #stage.iphone #dots { display: block; }
+  #face { width: 100%; height: 100%; display: block; }
   #controls { flex: 1 1 340px; max-width: 520px; padding: 16px; box-sizing: border-box; }
   h2 { font-size: 15px; color: #f5c542; margin: 18px 0 6px; }
   .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 14px; }
@@ -26,7 +33,7 @@
 </head>
 <body>
 <div id="wrap">
-<div id="stage">
+<div id="stage" class="iphone"><div id="phone"><div id="island"></div><div id="dots">&#8943;</div>
 <svg id="face" viewBox="0 0 700 400" preserveAspectRatio="xMidYMid meet">
   <rect id="bg" x="-500" y="-500" width="1700" height="1400"/>
   <g id="eyeL"><ellipse id="whiteL"/><circle id="pupilL"/><rect id="lidL" x="-120" width="240" height="260"/><rect id="lowL" x="-120" width="240" height="260"/></g>
@@ -34,8 +41,9 @@
   <rect id="browL" rx="10"/><rect id="browR" rx="10"/>
   <path id="mouth" stroke-linejoin="round"/>
 </svg>
-</div>
+</div></div>
 <div id="controls">
+  <div class="row"><button id="phoneBtn" class="on">iPhone view</button><span class="note">Shows the face inside an iPhone screen turned sideways (iPhone 15/16 shape).</span></div>
   <div class="note">Pick a mood, move the sliders, then Save. Changes between moods animate the way they will in the real page.</div>
   <h2>Moods</h2>
   <div id="moods"></div>
@@ -151,7 +159,17 @@ function draw(now) {
     fill: s.mouthC, stroke: s.lip, 'stroke-width': s.lipLine});
   requestAnimationFrame(draw);
 }
-buildUI(); syncUI(); requestAnimationFrame(draw);
+// iPhone 15/16 screen turned sideways: 852 x 393 points
+function fitPhone() {
+  const st = $('stage'), ph = $('phone');
+  if (!st.classList.contains('iphone')) { ph.style.width = '100%'; ph.style.height = '100%'; return; }
+  const W = st.clientWidth - 40, H = st.clientHeight - 40, r = 852 / 393;
+  const w = Math.min(W, H * r);
+  ph.style.width = w + 'px'; ph.style.height = (w / r) + 'px';
+}
+$('phoneBtn').onclick = () => { $('stage').classList.toggle('iphone'); $('phoneBtn').classList.toggle('on'); fitPhone(); };
+addEventListener('resize', fitPhone);
+buildUI(); syncUI(); fitPhone(); requestAnimationFrame(draw);
 </script>
 </body>
 </html>
