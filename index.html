@@ -50,7 +50,7 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 12.3 (Watch TV uses back camera)</div>
+  <div id="version">Version 12.4 (Send sign-in to Mac)</div>
   <button id="watchItem" style="display:none">Pause watching</button>
   <button id="flipItem" style="display:none">Flip eye direction</button>
   <button id="muteItem">Mute mic</button>
@@ -77,6 +77,7 @@
   <button id="startWatch">Watch TV (back camera at the TV, face toward you)</button>
   <button id="startRoom">Room (front camera, follows faces)</button>
   <button id="startMac">Watch the Mac (show comes from the Mac, camera on the room)</button>
+  <button id="macLinkBtn">Send sign-in to Mac</button>
   <button id="linesBtn">Saved lines (0)</button>
   <video id="cam" playsinline muted autoplay style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none"></video>
 </div>
@@ -85,6 +86,19 @@
 const $ = (id) => document.getElementById(id);
 $('helperUrl').value = localStorage.getItem('cb_helper') || '';
 $('code').value = localStorage.getItem('cb_code') || '';
+
+// Version 12.4: share a link that signs the Mac page in by itself
+$('macLinkBtn').onclick = async () => {
+  const helper = $('helperUrl').value.trim().replace(/\/+$/, '');
+  const code = $('code').value.trim();
+  if (!helper || !code) { alert('Fill in the helper address and access code here first.'); return; }
+  const url = 'https://1benbcraig.github.io/couch-bro/tv.html#h=' + encodeURIComponent(helper) + '&c=' + encodeURIComponent(code);
+  try {
+    if (navigator.share) { await navigator.share({ title: 'Couch Bro Mac feed', url }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); alert('Link copied. Send it to your Mac and open it in Chrome.'); }
+  catch (e) { prompt('Copy this link and open it on your Mac:', url); }
+};
 $('voice').value = localStorage.getItem('cb_voice') || 'cedar';
 // Mild (clean) or After Dark (swearing on). Remembered on this phone; After Dark unless you pick Mild.
 function getStyle() { return localStorage.getItem('cb_style') === 'mild' ? 'mild' : 'dark'; }

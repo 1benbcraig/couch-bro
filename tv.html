@@ -23,7 +23,7 @@
 </head>
 <body>
 <h1>Couch Bro: Mac feed</h1>
-<div class="ver">Mac feed version 1.0 (goes with phone Version 12.0 or later)</div>
+<div class="ver">Mac feed version 1.1 (signs in from the phone link)</div>
 
 <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
 <input id="helperUrl" autocomplete="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
@@ -46,6 +46,13 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+// 1.1: a link from the phone (#h=...&c=...) fills and saves the sign-in, then hides it from the address bar
+(() => {
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (q.get('h')) localStorage.setItem('cb_helper', q.get('h'));
+  if (q.get('c')) localStorage.setItem('cb_code', q.get('c'));
+  if (q.get('h') || q.get('c')) history.replaceState(null, '', location.pathname);
+})();
 $('helperUrl').value = localStorage.getItem('cb_helper') || '';
 $('code').value = localStorage.getItem('cb_code') || '';
 const show = (id, text, cls) => { $(id).textContent = text; $(id).className = cls || ''; };
