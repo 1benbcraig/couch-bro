@@ -50,7 +50,7 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 12.2 (Mild / After Dark)</div>
+  <div id="version">Version 12.3 (Watch TV uses back camera)</div>
   <button id="watchItem" style="display:none">Pause watching</button>
   <button id="flipItem" style="display:none">Flip eye direction</button>
   <button id="muteItem">Mute mic</button>
@@ -74,7 +74,7 @@
   <input id="voice" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="cedar">
   <button id="styleBtn">Style: After Dark (tap to switch)</button>
   <button id="start">Just talk</button>
-  <button id="startWatch">Watch TV (screen-side camera at the TV)</button>
+  <button id="startWatch">Watch TV (back camera at the TV, face toward you)</button>
   <button id="startRoom">Room (front camera, follows faces)</button>
   <button id="startMac">Watch the Mac (show comes from the Mac, camera on the room)</button>
   <button id="linesBtn">Saved lines (0)</button>
@@ -586,7 +586,7 @@ async function startCall(m) {
       status('Turning on the camera...');
       try {
         camStream = await navigator.mediaDevices.getUserMedia({ video: {
-          facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
+          facingMode: mode === 'watch' ? 'environment' : 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
         $('cam').srcObject = camStream;
         await $('cam').play().catch(() => {});
       } catch (err) { status('Camera failed: ' + err.message); camStream = null; }
