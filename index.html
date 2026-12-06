@@ -52,9 +52,10 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 12.6 (Igor talks less)</div>
+  <div id="version">Version 12.7 (style in menu, ignores own voice)</div>
   <button id="watchItem" style="display:none">Pause watching</button>
   <button id="flipItem" style="display:none">Flip eye direction</button>
+  <button id="styleItem">Style: After Dark</button>
   <button id="muteItem">Mute mic</button>
   <button id="debugItem">Hide debug info</button>
   <button id="hangItem">Hang up</button>
@@ -68,14 +69,13 @@
 </div>
 
 <div id="panel">
-  <div id="panelVer">Version 12.6 (Igor talks less)</div>
+  <div id="panelVer">Version 12.7 (style in menu, ignores own voice)</div>
   <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
   <input id="helperUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
   <label for="code">Access code (the word you made up)</label>
   <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="access code">
   <label for="voice">Voice</label>
   <input id="voice" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="cedar">
-  <button id="styleBtn">Style: After Dark (tap to switch)</button>
   <button id="start">Just talk</button>
   <button id="startWatch">Watch TV (back camera at the TV, face toward you)</button>
   <button id="startRoom">Room (front camera, follows faces)</button>
@@ -105,12 +105,17 @@ $('macLinkBtn').onclick = async () => {
 $('voice').value = localStorage.getItem('cb_voice') || 'cedar';
 // Mild (clean) or After Dark (swearing on). Remembered on this phone; After Dark unless you pick Mild.
 function getStyle() { return localStorage.getItem('cb_style') === 'mild' ? 'mild' : 'dark'; }
-function showStyle() {
-  const dark = getStyle() === 'dark';
-  $('styleBtn').textContent = 'Style: ' + (dark ? 'After Dark' : 'Mild') + ' (tap to switch)';
-  $('styleBtn').classList.toggle('dark', dark);
-}
-$('styleBtn').onclick = () => { localStorage.setItem('cb_style', getStyle() === 'dark' ? 'mild' : 'dark'); showStyle(); };
+function showStyle() { $('styleItem').textContent = 'Style: ' + (getStyle() === 'dark' ? 'After Dark' : 'Mild') + ' (tap to switch)'; }
+// 12.7: switching mid-call swaps his instructions live, no restart
+$('styleItem').onclick = async () => {
+  localStorage.setItem('cb_style', getStyle() === 'dark' ? 'mild' : 'dark'); showStyle();
+  if (!dc || dc.readyState !== 'open') return;
+  try {
+    const j = await helperCall({ action: 'persona', style: getStyle(), lines: savedLines() });
+    send({ type: 'session.update', session: { type: 'realtime', instructions: j.instructions } });
+    status('Style is now ' + (getStyle() === 'dark' ? 'After Dark' : 'Mild'));
+  } catch (e) { status('Style switch failed (' + e.message + '). It will apply next time you start.'); }
+};
 showStyle();
 
 const status = (msg) => { $('status').textContent = msg; console.log('[couchbro]', msg); };
@@ -457,6 +462,17 @@ function onMacMessage(m) {
 
 // "compare words": the room mic also hears the TV through the air.
 // If what the mic heard matches what the TV just said, it was the TV: throw it away.
+// 12.7: the mic also hears Igor's own voice from the speaker. If what it heard matches what Igor just said, throw it away.
+const igorWords = [];
+function igorSaid(text) { igorWords.push({ t: performance.now(), words: wordsOf(text) }); while (igorWords.length > 10) igorWords.shift(); }
+function isIgorEcho(heard) {
+  const words = wordsOf(heard); const recent = new Set();
+  for (const x of igorWords) if (performance.now() - x.t < 20000) for (const w of x.words) recent.add(w);
+  if (!recent.size || !words.length) return false;
+  const content = words.filter(w => w.length >= 3 && !STOP.has(w));
+  if (content.length) return content.filter(w => recent.has(w)).length / content.length >= 0.5;
+  return words.every(w => recent.has(w));
+}
 function isTvEcho(heard) {
   const words = wordsOf(heard);
   const recent = new Set();
@@ -476,6 +492,7 @@ async function micHeard(itemId, transcript) {
   try {
     const text = transcript.trim();
     if (!wordsOf(text).length) { dropItem(itemId); return; }
+    if (isIgorEcho(text)) { dropItem(itemId); status('Ignored his own voice: ' + text.slice(0, 60)); return; }
     if (!isTvEcho(text)) await pause(1500);   // give the TV words a moment to catch up
     if (isTvEcho(text)) { dropItem(itemId); status('Ignored TV sound: ' + text.slice(0, 60)); return; }
     if (!macLinked) status('Heard: ' + text.slice(0, 60) + ' (no Mac feed, so this may be the TV)');
@@ -620,6 +637,7 @@ async function startCall(m) {
         case 'input_audio_buffer.speech_stopped': setState(mode === 'mac' ? 'idle' : 'thinking'); if (mode === 'mac') macSpeechStopped(); break;
         case 'output_audio_buffer.started': setState('speaking'); break;
         case 'output_audio_buffer.stopped': setState('idle'); break;
+        case 'response.output_audio_transcript.done': case 'response.audio_transcript.done': igorSaid(ev.transcript || ''); break;
         case 'error': status('OpenAI error: ' + (ev.error && ev.error.message)); if (mode === 'mac') macError(ev.error); break;
         case 'response.created': busy = true; break;
         case 'response.done': busy = false; handleMoodCalls(ev.response); break;
