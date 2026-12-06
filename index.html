@@ -31,21 +31,17 @@
 </head>
 <body>
 <svg id="face" viewBox="0 0 700 400" preserveAspectRatio="xMidYMid meet">
-  <g id="eyeL" transform="translate(170 115)">
-    <ellipse id="whiteL" rx="70" ry="76" fill="#fff"/>
-    <circle id="pupilL" r="28" fill="#111"/>
-  </g>
-  <g id="eyeR" transform="translate(530 115)">
-    <ellipse id="whiteR" rx="70" ry="76" fill="#fff"/>
-    <circle id="pupilR" r="28" fill="#111"/>
-  </g>
-  <path id="mouth" d="" fill="#c33" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+  <rect id="bg" x="-600" y="-600" width="1900" height="1600"/>
+  <g id="eyeL"><ellipse id="whiteL"/><circle id="pupilL"/><rect id="lidL" x="-130" width="260" height="260"/><rect id="lowL" x="-130" width="260" height="260"/></g>
+  <g id="eyeR"><ellipse id="whiteR"/><circle id="pupilR"/><rect id="lidR" x="-130" width="260" height="260"/><rect id="lowR" x="-130" width="260" height="260"/></g>
+  <rect id="browL"/><rect id="browR"/>
+  <path id="mouth" stroke-linejoin="round"/>
 </svg>
 
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 8 (OpenAI)</div>
+  <div id="version">Version 9 (moods)</div>
   <button id="muteItem">Mute mic</button>
   <button id="debugItem">Hide debug info</button>
   <button id="hangItem">Hang up</button>
@@ -74,7 +70,22 @@ let pc = null, dc = null, micStream = null, analyser = null, audioCtx = null, ag
 let mouthOpen = 0, blink = 1, nextBlink = performance.now() + 2500, lookX = 0, lookY = 0, lookT = 0;
 const audioEl = new Audio(); audioEl.autoplay = true; audioEl.playsInline = true;
 
+// ---- moods (made in the mood lab) ----
+// To add or change a mood: paste the mood lab's "Copy all moods" text over this list.
+const MOODS = {
+ "chill": {"eyeSpread":244,"eyeY":159,"eyeW":80,"eyeH":76,"pupil":36,"lid":0.41,"lidTilt":17,"lower":0,"browY":-5,"browTilt":18,"browLen":175,"browThick":10,"mouthW":186,"mouthY":336,"smile":14,"open":5,"skew":-1,"lipLine":3,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
+ "happy": {"eyeSpread":241,"eyeY":156,"eyeW":83,"eyeH":83,"pupil":45,"lid":0,"lidTilt":-10,"lower":0.15,"browY":-37,"browTilt":-14,"browLen":171,"browThick":10,"mouthW":217,"mouthY":306,"smile":80,"open":66,"skew":25,"lipLine":7,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
+ "annoyed": {"eyeSpread":207,"eyeY":162,"eyeW":74,"eyeH":76,"pupil":29,"lid":0.58,"lidTilt":25,"lower":0,"browY":-25,"browTilt":30,"browLen":178,"browThick":10,"mouthW":114,"mouthY":354,"smile":-41,"open":0,"skew":27,"lipLine":2,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
+ "surprised": {"eyeSpread":246,"eyeY":173,"eyeW":91,"eyeH":95,"pupil":47,"lid":0,"lidTilt":0,"lower":0,"browY":-33,"browTilt":-7,"browLen":180,"browThick":6,"mouthW":102,"mouthY":349,"smile":-49,"open":90,"skew":-12,"lipLine":4,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"}
+};
+const RESTING = 'chill';
+let mood = RESTING, target = {...MOODS[RESTING]}, shown = {...target};
+function setMood(name) { if (!MOODS[name]) return false; mood = name; target = {...MOODS[name]}; return true; }
+
 // ---- face drawing ----
+const hex = (c) => [1,3,5].map(i => parseInt(c.slice(i, i + 2), 16));
+const mixC = (a, b, t) => '#' + hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * t).toString(16).padStart(2, '0')).join('');
+const set = (id, attrs) => { const el = $(id); for (const k in attrs) el.setAttribute(k, attrs[k]); };
 function draw(now) {
   let level = 0;
   if (analyser) {
@@ -86,27 +97,57 @@ function draw(now) {
   if (level < 0.06) level = 0;
   mouthOpen += (level - mouthOpen) * (level > mouthOpen ? 0.7 : 0.3);
 
+  for (const k in target) shown[k] = typeof target[k] === 'string' ? mixC(shown[k], target[k], 0.18) : shown[k] + (target[k] - shown[k]) * 0.12;
+
   if (now > nextBlink) { blink = 0; setTimeout(() => blink = 1, 120); nextBlink = now + 2000 + Math.random() * 4000; }
   if (now > lookT) {
-    if (agentState === 'thinking') { lookX = 13; lookY = -28; }
-    else { lookX = (Math.random() - .5) * 30; lookY = (Math.random() - .5) * 15; }
+    if (agentState === 'thinking') { lookX = 0.45; lookY = -0.9; }
+    else { lookX = (Math.random() - .5) * 1; lookY = (Math.random() - .5) * 0.5; }
     lookT = now + (agentState === 'thinking' ? 400 : 1500 + Math.random() * 2000);
   }
-  const wide = agentState === 'listening' ? 1.1 : 1;
-  for (const s of ['L', 'R']) {
-    $('white' + s).setAttribute('ry', String(76 * wide * blink + 2));
-    $('pupil' + s).setAttribute('cx', String(lookX));
-    $('pupil' + s).setAttribute('cy', String(lookY));
-    $('pupil' + s).setAttribute('r', blink < 1 ? '0' : '28');
+  const s = shown, wide = agentState === 'listening' ? 1.1 : 1;
+  $('bg').setAttribute('fill', s.bg);
+  document.body.style.background = s.bg;
+  for (const [side, dir] of [['L', -1], ['R', 1]]) {
+    const cx = 350 + dir * s.eyeSpread, cy = s.eyeY, eh = s.eyeH * wide, ry = eh * blink + 2;
+    $('eye' + side).setAttribute('transform', `translate(${cx} ${cy})`);
+    set('white' + side, {rx: s.eyeW, ry, fill: s.white});
+    const pr = Math.min(s.pupil, s.eyeW);
+    set('pupil' + side, {r: blink < 1 ? 0 : pr, fill: s.pupilC,
+      cx: lookX * Math.max(0, s.eyeW - pr), cy: lookY * Math.max(0, eh - pr)});
+    set('lid' + side, {y: -eh - 260 + s.lid * eh * 1.6 - 2, fill: s.bg, transform: `rotate(${-dir * s.lidTilt})`});
+    set('low' + side, {y: eh + 2 - s.lower * eh, fill: s.bg});
+    const bx = cx, by = cy - eh + s.browY;
+    set('brow' + side, {x: bx - s.browLen / 2, y: by - s.browThick / 2, width: s.browLen, height: s.browThick, rx: s.browThick / 2,
+      fill: s.brow, transform: `rotate(${-dir * s.browTilt} ${bx} ${by})`});
   }
-  const w = 175, y = 305, open = 6 + mouthOpen * 75;
-  $('mouth').setAttribute('d',
-    `M ${350 - w} ${y} Q 350 ${y + 25} ${350 + w} ${y} Q 350 ${y + 25 + open} ${350 - w} ${y} Z`);
+  const w = s.mouthW, y = s.mouthY, open = s.open + mouthOpen * 75;
+  const yl = y - s.skew / 2, yr = y + s.skew / 2;
+  set('mouth', {d: `M ${350 - w} ${yl} Q 350 ${y + s.smile} ${350 + w} ${yr} Q 350 ${y + s.smile + open} ${350 - w} ${yl} Z`,
+    fill: s.mouthC, stroke: s.lip, 'stroke-width': s.lipLine});
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
 
 function setState(s) { agentState = s; status((muted ? 'Mic off. ' : '') + 'Couch Bro is ' + s); }
+
+function send(obj) { if (dc && dc.readyState === 'open') dc.send(JSON.stringify(obj)); }
+// when he calls set_mood: change the face, tell OpenAI it worked, and let him keep talking if he hadn't yet
+function handleMoodCalls(resp) {
+  if (!resp || !resp.output) return;
+  let calls = 0, spoke = false;
+  for (const item of resp.output) {
+    if (item.type === 'message') spoke = true;
+    if (item.type === 'function_call' && item.name === 'set_mood') {
+      let args = {}; try { args = JSON.parse(item.arguments || '{}'); } catch (_) {}
+      const ok = setMood(args.mood);
+      status('Mood: ' + (ok ? args.mood : 'unknown (' + args.mood + ')'));
+      send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: item.call_id, output: JSON.stringify({ ok }) } });
+      calls++;
+    }
+  }
+  if (calls && !spoke) send({ type: 'response.create' });
+}
 
 // ---- connect straight to OpenAI ----
 $('start').onclick = async () => {
@@ -158,9 +199,25 @@ $('start').onclick = async () => {
         case 'output_audio_buffer.started': setState('speaking'); break;
         case 'output_audio_buffer.stopped': setState('idle'); break;
         case 'error': status('OpenAI error: ' + (ev.error && ev.error.message)); break;
+        case 'response.done': handleMoodCalls(ev.response); break;
       }
     };
-    dc.onopen = () => setState('idle');
+    dc.onopen = () => {
+      setState('idle');
+      // give him the mood switch (keeps the personality set in the helper)
+      send({ type: 'session.update', session: { type: 'realtime', tool_choice: 'auto', tools: [{
+        type: 'function', name: 'set_mood',
+        description: 'Change your face to match how you feel. Use it often, whenever your mood shifts: ' +
+          'chill is your resting face, happy for good news and big plays, annoyed for bad calls and dumb takes, ' +
+          'surprised for shocking moments. Change mood and keep talking in the same turn.',
+        parameters: { type: 'object', properties: { mood: { type: 'string', enum: Object.keys(MOODS) } }, required: ['mood'] },
+      }] } });
+      // greeting
+      // (sent as a note in the chat, so his personality from the helper stays in charge)
+      send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text',
+        text: '(Your buddy just plopped down on the couch next to you. Greet him in one short line, in character.)' }] } });
+      send({ type: 'response.create' });
+    };
 
     status('Connecting to OpenAI...');
     const offer = await pc.createOffer();
@@ -185,6 +242,7 @@ function endCall(msg) {
   try { micStream && micStream.getTracks().forEach(t => t.stop()); } catch (_) {}
   pc = dc = micStream = analyser = null;
   agentState = 'idle';
+  setMood(RESTING);
   $('panel').style.display = 'flex';
   $('menuBtn').style.display = 'none';
   closeMenu(); setMuted(false, true);
