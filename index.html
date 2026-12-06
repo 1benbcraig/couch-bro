@@ -14,7 +14,9 @@
 <style>
   html, body { margin: 0; height: 100%; background: #111; color: #ddd; font-family: -apple-system, system-ui, sans-serif; overflow: hidden; }
   #face { position: fixed; inset: 0; width: 100%; height: 100%; }
-  #panel { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; background: rgba(0,0,0,.85); padding: 24px; }
+  #panel { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-start; align-items: center; gap: 12px; background: rgba(0,0,0,.85); padding: 24px 24px 48px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  #panel > :first-child { margin-top: auto; } #panel > #linesBtn { margin-bottom: auto; }
+  #panelVer { color: #888; font-size: 14px; }
   #panel input { width: min(90vw, 420px); font-size: 17px; padding: 12px; border-radius: 10px; border: 1px solid #555; background: #222; color: #fff; }
   #panel label { width: min(90vw, 420px); font-size: 14px; color: #aaa; }
   button { font-size: 20px; padding: 14px 28px; border-radius: 12px; border: 0; background: #f5c542; color: #111; font-weight: 600; }
@@ -50,7 +52,7 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 12.4 (Send sign-in to Mac)</div>
+  <div id="version">Version 12.5 (start screen scrolls)</div>
   <button id="watchItem" style="display:none">Pause watching</button>
   <button id="flipItem" style="display:none">Flip eye direction</button>
   <button id="muteItem">Mute mic</button>
@@ -66,6 +68,7 @@
 </div>
 
 <div id="panel">
+  <div id="panelVer">Version 12.5 (start screen scrolls)</div>
   <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
   <input id="helperUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
   <label for="code">Access code (the word you made up)</label>
