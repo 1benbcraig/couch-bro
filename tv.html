@@ -23,7 +23,7 @@
 </head>
 <body>
 <h1>Couch Bro: Mac feed</h1>
-<div class="ver">Mac feed version 1.1 (signs in from the phone link)</div>
+<div class="ver">Mac feed version 1.2 (sends a fresh picture the moment the phone asks)</div>
 
 <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
 <input id="helperUrl" autocomplete="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
@@ -190,7 +190,11 @@ async function startPhoneLink() {
       let opened = false, closed = false;
       dc.onopen = () => { opened = true; show('sPhone', 'connected', 'good'); log('phone linked'); sendToPhone({ t: 'hello', v: 'macfeed-1.0' }); lastFrameSent = 0; };
       dc.onclose = () => { closed = true; };
-      dc.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } if (m.t === 'status') log('phone: ' + m.text); };
+      dc.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+        if (m.t === 'status') log('phone: ' + m.text);
+        // 1.2: the phone wants a picture right now (someone just talked to Igor)
+        if (m.t === 'grab') { wantNow = m.ask || 'now'; frameTick().catch(err => log('picture error: ' + err.message)); }
+      };
       await pc.setLocalDescription(await pc.createOffer());
       await waitIce(pc, 4000);
       linkId = Math.random().toString(36).slice(2, 10);
@@ -231,15 +235,17 @@ async function startPhoneLink() {
 // ---- 4. pictures: send when the scene changes (at most every 4 s) or every 15 s ----
 const thumbC = document.createElement('canvas'); thumbC.width = 32; thumbC.height = 18;
 const bigC = document.createElement('canvas');
-let lastThumb = null, lastFrameSent = 0, sentCount = 0, frameN = 0, grabbing = false;
+let lastThumb = null, lastFrameSent = 0, sentCount = 0, frameN = 0, grabbing = false, wantNow = '';
 async function grab() {
   if (grabber) { try { return await grabber.grabFrame(); } catch (_) {} }
   const v = $('preview'); return v.videoWidth ? v : null;
 }
 async function frameTick() {
-  if (!videoTrack || !linkDc || linkDc.readyState !== 'open' || grabbing) return;
+  if (!videoTrack || !linkDc || linkDc.readyState !== 'open') return;
+  if (grabbing) { if (wantNow) setTimeout(() => frameTick().catch(() => {}), 80); return; }
   const now = performance.now();
-  if (now - lastFrameSent < 4000) return;
+  const asked = wantNow; wantNow = '';
+  if (!asked && now - lastFrameSent < 4000) return;
   grabbing = true;
   let src = null;
   try {
@@ -251,16 +257,16 @@ async function frameTick() {
     for (let i = 0; i < cur.length; i++) cur[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
     let diff = 999;
     if (lastThumb) { diff = 0; for (let i = 0; i < cur.length; i++) diff += Math.abs(cur[i] - lastThumb[i]); diff /= cur.length; }
-    if (!(diff > 10 || now - lastFrameSent > 15000)) return;
+    if (!asked && !(diff > 10 || now - lastFrameSent > 15000)) return;
     lastThumb = cur;
     const W = 512, H = Math.round(W * h / w);
     bigC.width = W; bigC.height = H;
     bigC.getContext('2d').drawImage(src, 0, 0, W, H);
     const url = bigC.toDataURL('image/jpeg', 0.55);
     const id = 'f' + (frameN++), size = 15000, parts = Math.ceil(url.length / size);
-    for (let i = 0; i < parts; i++) sendToPhone({ t: 'frame', id, i, of: parts, changed: diff > 10 && diff < 999, d: url.slice(i * size, (i + 1) * size) });
+    for (let i = 0; i < parts; i++) sendToPhone({ t: 'frame', id, i, of: parts, changed: diff > 10, asked, d: url.slice(i * size, (i + 1) * size) });
     lastFrameSent = now; sentCount++;
-    show('sSent', sentCount + (diff > 10 && diff < 999 ? ' (last one: scene changed)' : ''));
+    show('sSent', sentCount + (asked ? ' (last one: the phone asked for it)' : diff > 10 && diff < 999 ? ' (last one: scene changed)' : ''));
   } finally { grabbing = false; if (src && src.close) src.close(); }
 }
 </script>
