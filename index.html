@@ -52,7 +52,7 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 12.5 (start screen scrolls)</div>
+  <div id="version">Version 12.6 (Igor talks less)</div>
   <button id="watchItem" style="display:none">Pause watching</button>
   <button id="flipItem" style="display:none">Flip eye direction</button>
   <button id="muteItem">Mute mic</button>
@@ -68,7 +68,7 @@
 </div>
 
 <div id="panel">
-  <div id="panelVer">Version 12.5 (start screen scrolls)</div>
+  <div id="panelVer">Version 12.6 (Igor talks less)</div>
   <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
   <input id="helperUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
   <label for="code">Access code (the word you made up)</label>
@@ -221,7 +221,9 @@ function draw(now) {
 }
 requestAnimationFrame(draw);
 
-function setState(s) { if (s === 'speaking' && agentState !== 'speaking') lastHeard = performance.now(); agentState = s; status((muted ? 'Mic off. ' : '') + 'Couch Bro is ' + s); }
+let lastSpokeAt = -1e9;   // 12.6: Igor waits a while after he talks before commenting again on his own
+const QUIET_AFTER_TALK = 40000;
+function setState(s) { if (s === 'speaking' && agentState !== 'speaking') { lastHeard = performance.now(); lastSpokeAt = lastHeard; } agentState = s; status((muted ? 'Mic off. ' : '') + 'Couch Bro is ' + s); }
 
 function send(obj) { if (dc && dc.readyState === 'open') dc.send(JSON.stringify(obj)); }
 // when he calls set_mood: change the face, tell OpenAI it worked, and let him keep talking if he hadn't yet
@@ -322,7 +324,7 @@ let lastSent = 0;
 setInterval(() => {
   if (mode !== 'watch' || !camStream || !dc || dc.readyState !== 'open' || !watching) return;
   const now = performance.now();
-  if (busy || agentState === 'speaking' || now - lastSent < 4000) return;
+  if (busy || agentState === 'speaking' || now - lastSent < 4000 || now - lastSpokeAt < QUIET_AFTER_TALK) return;
   const { diff, cur } = changeAmount();
   // send when the scene changed, or at least every 15 seconds
   if (diff > 10 || now - lastSent > 15000) {
@@ -489,7 +491,7 @@ setInterval(() => {
   const now = performance.now();
   if (busy || agentState === 'speaking') return;
   if (personPending) { personPending = false; macLastSent = now; send({ type: 'response.create' }); return; }
-  if (!pendingFrame || !watching || now - macLastSent < 4000) return;
+  if (!pendingFrame || !watching || now - macLastSent < 10000 || now - lastSpokeAt < QUIET_AFTER_TALK) return;
   if (undecided > 0 && now - pendingFrame.at < 3000) return;   // wait for the mic check so TV sound isn't paid for twice
   const f = pendingFrame; pendingFrame = null; macLastSent = now;
   sendImageUrl(f.url, '(Newest picture of the TV screen, straight from the TV. Say one short line if something is worth it; otherwise call stay_quiet.)', tvImgIds, 2);
