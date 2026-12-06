@@ -52,7 +52,7 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 12.7 (style in menu, ignores own voice)</div>
+  <div id="version">Version 12.8 (cheaper: short memory, fewer looks, mini model)</div>
   <button id="watchItem" style="display:none">Pause watching</button>
   <button id="flipItem" style="display:none">Flip eye direction</button>
   <button id="styleItem">Style: After Dark</button>
@@ -69,7 +69,7 @@
 </div>
 
 <div id="panel">
-  <div id="panelVer">Version 12.7 (style in menu, ignores own voice)</div>
+  <div id="panelVer">Version 12.8 (cheaper: short memory, fewer looks, mini model)</div>
   <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
   <input id="helperUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
   <label for="code">Access code (the word you made up)</label>
@@ -288,8 +288,8 @@ function trackItem(item) {
   userIds.push({ id: item.id, t: performance.now() });
   pruneTalk();
 }
-// keep about the last 30 minutes of talk (at most 80 pieces), drop anything older
-const KEEP_MS = 30 * 60 * 1000, KEEP_MAX = 80;
+// keep about the last 5 minutes of talk (at most 20 pieces), drop anything older
+const KEEP_MS = 5 * 60 * 1000, KEEP_MAX = 20;
 function pruneTalk() {
   const now = performance.now();
   while (userIds.length && (userIds.length > KEEP_MAX || now - userIds[0].t > KEEP_MS))
@@ -508,7 +508,8 @@ setInterval(() => {
   const now = performance.now();
   if (busy || agentState === 'speaking') return;
   if (personPending) { personPending = false; macLastSent = now; send({ type: 'response.create' }); return; }
-  if (!pendingFrame || !watching || now - macLastSent < 10000 || now - lastSpokeAt < QUIET_AFTER_TALK) return;
+  if (!pendingFrame || !watching || now - macLastSent < 30000 || now - lastSpokeAt < QUIET_AFTER_TALK) return;
+  if (!pendingFrame.changed) return;   // only look when the picture changed (saves money)
   if (undecided > 0 && now - pendingFrame.at < 3000) return;   // wait for the mic check so TV sound isn't paid for twice
   const f = pendingFrame; pendingFrame = null; macLastSent = now;
   sendImageUrl(f.url, '(Newest picture of the TV screen, straight from the TV. Say one short line if something is worth it; otherwise call stay_quiet.)', tvImgIds, 2);
