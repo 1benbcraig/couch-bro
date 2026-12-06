@@ -37,6 +37,9 @@
   .lineRow { display: flex; align-items: center; gap: 12px; border-top: 1px solid #333; padding: 12px 0; font-size: 17px; }
   .lineRow span { flex: 1; }
   .lineRow button { background: #522; color: #fdd; font-size: 15px; padding: 8px 14px; }
+  #timingView { position: fixed; inset: 0; z-index: 10; background: #111; overflow-y: auto; padding: 24px; display: none; }
+  #timingView pre { white-space: pre-wrap; font-size: 14px; line-height: 1.45; color: #ddd; font-family: -apple-system, system-ui, sans-serif; }
+  #timingView button { margin: 6px 10px 6px 0; }
   #version { color: #888; font-size: 15px; padding: 12px 22px; border-bottom: 1px solid #444; }
 </style>
 </head>
@@ -52,10 +55,12 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 12.8 (cheaper: short memory, fewer looks, mini model)</div>
+  <div id="version">Version 12.9 (timing log, fresher screen, sharper Igor)</div>
   <button id="watchItem" style="display:none">Pause watching</button>
   <button id="flipItem" style="display:none">Flip eye direction</button>
   <button id="styleItem">Style: After Dark</button>
+  <button id="brainItem">Brain: Mini</button>
+  <button id="timingItem">Timing and cost log</button>
   <button id="muteItem">Mute mic</button>
   <button id="debugItem">Hide debug info</button>
   <button id="hangItem">Hang up</button>
@@ -68,8 +73,13 @@
   <button id="linesClose" style="margin-top:18px">Close</button>
 </div>
 
+<div id="timingView">
+  <button id="timingCopy">Copy</button><button id="timingClose">Close</button>
+  <pre id="timingText"></pre>
+</div>
+
 <div id="panel">
-  <div id="panelVer">Version 12.8 (cheaper: short memory, fewer looks, mini model)</div>
+  <div id="panelVer">Version 12.9 (timing log, fresher screen, sharper Igor)</div>
   <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
   <input id="helperUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
   <label for="code">Access code (the word you made up)</label>
@@ -117,7 +127,17 @@ $('styleItem').onclick = async () => {
   } catch (e) { status('Style switch failed (' + e.message + '). It will apply next time you start.'); }
 };
 showStyle();
+// 12.9: which OpenAI brain. Mini is cheaper; Full (gpt-realtime) is sharper and costs about 3 times as much.
+// Takes effect the next time you start, because OpenAI can't switch brains in the middle of a call.
+function getBrain() { return localStorage.getItem('cb_brain') === 'full' ? 'full' : 'mini'; }
+function showBrain() { $('brainItem').textContent = 'Brain: ' + (getBrain() === 'full' ? 'Full (sharper, about 3x cost)' : 'Mini (cheaper)') + ' (tap to switch)'; }
+$('brainItem').onclick = () => {
+  localStorage.setItem('cb_brain', getBrain() === 'full' ? 'mini' : 'full'); showBrain();
+  if (dc && dc.readyState === 'open') status('Brain will be ' + (getBrain() === 'full' ? 'Full' : 'Mini') + ' next time you start. Now using ' + (callModel || 'unknown') + '.');
+};
+showBrain();
 
+const VERSION_TEXT = 'Version 12.9 (timing log, fresher screen, sharper Igor)';
 const status = (msg) => { $('status').textContent = msg; console.log('[couchbro]', msg); };
 
 // ---- saved lines: he saves a line when you ask; they go to him at every start ----
@@ -226,9 +246,9 @@ function draw(now) {
 }
 requestAnimationFrame(draw);
 
-let lastSpokeAt = -1e9;   // 12.6: Igor waits a while after he talks before commenting again on his own
-const QUIET_AFTER_TALK = 40000;
-function setState(s) { if (s === 'speaking' && agentState !== 'speaking') { lastHeard = performance.now(); lastSpokeAt = lastHeard; } agentState = s; status((muted ? 'Mic off. ' : '') + 'Couch Bro is ' + s); }
+let lastSpokeAt = -1e9, prevSpokeAt = -1e9;   // 12.6: Igor waits a while after he talks before commenting again on his own
+const QUIET_AFTER_TALK = 20000;   // 12.9: was 40 s; he came across too quiet
+function setState(s) { if (s === 'speaking' && agentState !== 'speaking') { lastHeard = performance.now(); prevSpokeAt = lastSpokeAt; lastSpokeAt = lastHeard; } agentState = s; status((muted ? 'Mic off. ' : '') + 'Couch Bro is ' + s); }
 
 function send(obj) { if (dc && dc.readyState === 'open') dc.send(JSON.stringify(obj)); }
 // when he calls set_mood: change the face, tell OpenAI it worked, and let him keep talking if he hadn't yet
@@ -252,13 +272,13 @@ function handleMoodCalls(resp) {
         output: JSON.stringify(ok ? { ok: true, saved: args.line, next: 'Now say "Saved:" and the line, nothing more.' } : { ok: false }) } });
       calls++;
     }
-    if (item.type === 'function_call' && item.name === 'stay_quiet') {
+    if (item.type === 'function_call' && (item.name === 'keep_watching' || item.name === 'stay_quiet')) {
       quiet = true;
       send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: item.call_id, output: '{"ok":true}' } });
       status('Watching quietly');
     }
   }
-  if (calls && !spoke && !quiet) send({ type: 'response.create' });
+  if (calls && !spoke && !quiet) sendResponse('other');
 }
 
 // ---- seeing: watch mode and room mode ----
@@ -270,7 +290,7 @@ const WATCH_NOTE = 'New situation: you and your buddy are watching whatever is o
   'nature, anime, a movie, sports. Nobody will tell you what it is; work it out from the pictures of the TV screen you get ' +
   'every few seconds and from the sound you hear. Some of what you hear is the TV, not your buddy. Comment like a real ' +
   'buddy on the couch: one short line now and then about what is actually on screen, a joke, a reaction, a guess about ' +
-  'what happens next. Most of the time say nothing and call stay_quiet. Never describe the picture like a narrator. ' +
+  'what happens next. When a new picture comes in and nothing is worth a line, use the keep_watching tool instead of talking. Never describe the picture like a narrator. ' +
   'If your buddy talks to you directly, answer him.';
 const ROOM_NOTE = 'New situation: you are hanging out in the room with your buddy and maybe his wife. Now and then you get a ' +
   'picture from your camera showing who is in front of you. More than one person may talk to you. You cannot always tell ' +
@@ -334,9 +354,9 @@ setInterval(() => {
   // send when the scene changed, or at least every 15 seconds
   if (diff > 10 || now - lastSent > 15000) {
     lastThumb = cur;
-    if (sendPicture('(Newest picture of the TV screen. Say one short line if something is worth it; otherwise call stay_quiet.)')) {
+    if (sendPicture('(The TV screen, newest.)')) {
       lastSent = now;
-      send({ type: 'response.create' });
+      sendResponse('look');
       status('Looked at the TV' + (diff > 10 && diff < 999 ? ' (scene changed)' : ''));
     }
   }
@@ -388,19 +408,19 @@ $('flipItem').onclick = () => { closeMenu();
   status('Eye direction flipped'); };
 
 // ---- Mac feed mode: the show comes from the Mac page (picture + its words), the phone camera watches the room ----
-const MAC_NOTE = 'New situation: you and your buddy are on the couch watching his TV. It could be anything: YouTube, cooking, ' +
-  'nature, a movie, sports. Every few seconds you get a picture of the TV screen, sent straight from the TV, plus the words ' +
-  'people on the TV are saying, written out for you as "TV sound" notes. Now and then you also get a picture from your own camera ' +
-  'showing who is on the couch with you. That is the room, not the TV. Anything you hear out loud is the people on the couch ' +
-  'talking: your buddy and maybe his wife. Comment like a real buddy: one short line now and then about what is actually happening ' +
-  'on the TV, a joke, a reaction, a guess about what happens next. Most of the time say nothing and call stay_quiet. ' +
-  'Never describe the picture like a narrator. When the people on the couch talk to you, answer them.';
+const MAC_NOTE = 'New situation: you, your buddy and maybe his wife are on the couch watching his TV. It could be anything. ' +
+  'Every few seconds you get a picture of the TV screen, straight from the TV, plus "TV sound" notes: the words people on the TV ' +
+  'are saying. The NEWEST TV picture is what is on right now; older pictures and older TV sound are out of date (shows change, ' +
+  'commercials come and go). If someone asks what is on, go by the newest picture and the latest TV sound only. ' +
+  'Now and then you also get a picture from your own camera of who is on the couch: that is the room, not the TV. ' +
+  'Anything you hear out loud is the people on the couch. When a new TV picture comes in and nothing is worth a line, ' +
+  'use the keep_watching tool instead of talking. When the people on the couch talk to you, answer them.';
 const MIC_MODELS = ['gpt-4o-transcribe', 'gpt-4o-mini-transcribe', 'gpt-transcribe', 'whisper-1'];
 let micModelN = 0, micModelOk = false, stopsNoWords = 0;
 let linkPc = null, linkDc = null, linkRun = 0, lastOfferId = '';
 const tvTextIds = [], tvWords = [];   // tvWords: {t, item, words}
 const parts = {};                      // picture pieces arriving from the Mac
-let pendingFrame = null, personPending = false, undecided = 0, macLinked = false;
+let latestFrame = null, personPending = false, undecided = 0, macLinked = false;
 const STOP = new Set('the and you that this was for are with his her they have not but what all were when your can said there use from just its about out then them she him into has more her two like one our get got yeah okay well oh uh um hey'.split(' '));
 const wordsOf = (text) => (text || '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/'/g, '').split(/\s+/).filter(Boolean);
 
@@ -438,8 +458,11 @@ function onMacMessage(m) {
     const p = parts[m.id] || (parts[m.id] = []);
     p[m.i] = m.d;
     if (p.filter(x => x !== undefined).length === m.of) {
-      pendingFrame = { url: p.join(''), changed: m.changed, at: performance.now() };
+      latestFrame = { id: m.id, url: p.join(''), changed: !!m.changed, asked: m.asked || '', at: performance.now() };
+      if (m.changed) { changedSinceSeen = true; changedSinceChance = true; }
       for (const k in parts) delete parts[k];
+      if (m.asked) timingPictureArrived(latestFrame.at);
+      macTick();
     }
   } else if (m.t === 'hearing' || m.t === 'heard') {
     const now = performance.now();
@@ -489,33 +512,193 @@ function dropItem(id) {
 async function micHeard(itemId, transcript) {
   micModelOk = true;
   undecided++;
+  const entry = timingFor(itemId); if (entry) { tMark(entry, 'words'); entry.heard = transcript.trim(); }
   try {
     const text = transcript.trim();
     if (!wordsOf(text).length) { dropItem(itemId); return; }
     if (isIgorEcho(text)) { dropItem(itemId); status('Ignored his own voice: ' + text.slice(0, 60)); return; }
     if (!isTvEcho(text)) await pause(1500);   // give the TV words a moment to catch up
     if (isTvEcho(text)) { dropItem(itemId); status('Ignored TV sound: ' + text.slice(0, 60)); return; }
+    if (entry) { tMark(entry, 'person'); answerEntry = entry; }
     if (!macLinked) status('Heard: ' + text.slice(0, 60) + ' (no Mac feed, so this may be the TV)');
     else status('Heard you: ' + text.slice(0, 60));
     personPending = true;
-  } finally { undecided--; }
+  } finally { undecided--; macTick(); }
 }
 
-// every half second: answer a person first, else show him the newest TV picture
-let macLastSent = 0;
-setInterval(() => {
+// Mac mode (12.9):
+// - He SEES the TV every 10 seconds: the newest picture is added quietly, no reply asked (only when the picture changed).
+// - He gets a CHANCE TO COMMENT on his own every 30 seconds, only when the picture changed, and not within 20 s of talking.
+// - When someone talks to him, the phone asks the Mac for a fresh picture right away and shows it to him before he answers.
+const MAC_SEE_MS = 10000, MAC_CHANCE_MS = 30000;
+let lastSeenFrameId = '', changedSinceSeen = false, changedSinceChance = false, macLastSeen = -1e9, macLastChance = -1e9, grabAskedAt = 0, grabN = 0;
+function askFreshPicture() {
+  if (!macLinked || !linkDc || linkDc.readyState !== 'open') return false;
+  grabAskedAt = performance.now();
+  try { linkDc.send(JSON.stringify({ t: 'grab', ask: 'g' + (grabN++) })); } catch (_) { return false; }
+  return true;
+}
+function showTvPicture(textNote) {
+  if (!latestFrame || latestFrame.id === lastSeenFrameId) return false;
+  sendImageUrl(latestFrame.url, textNote, tvImgIds, 2);
+  lastSeenFrameId = latestFrame.id; changedSinceSeen = false; macLastSeen = performance.now(); meter.pictures++;
+  return true;
+}
+function macTick() {
   if (mode !== 'mac' || !dc || dc.readyState !== 'open') return;
   const now = performance.now();
   if (busy || agentState === 'speaking') return;
-  if (personPending) { personPending = false; macLastSent = now; send({ type: 'response.create' }); return; }
-  if (!pendingFrame || !watching || now - macLastSent < 30000 || now - lastSpokeAt < QUIET_AFTER_TALK) return;
-  if (!pendingFrame.changed) return;   // only look when the picture changed (saves money)
-  if (undecided > 0 && now - pendingFrame.at < 3000) return;   // wait for the mic check so TV sound isn't paid for twice
-  const f = pendingFrame; pendingFrame = null; macLastSent = now;
-  sendImageUrl(f.url, '(Newest picture of the TV screen, straight from the TV. Say one short line if something is worth it; otherwise call stay_quiet.)', tvImgIds, 2);
+  if (personPending) {
+    // wait up to 2 seconds for the fresh picture asked for when they stopped talking
+    if (grabAskedAt && macLinked && (!latestFrame || latestFrame.at < grabAskedAt) && now - grabAskedAt < 2000) return;
+    personPending = false; macLastChance = now; changedSinceChance = false;
+    const fresh = showTvPicture('(The TV screen right now, as they talk to you.)');
+    if (answerEntry) answerEntry.freshPic = fresh;
+    sendResponse('answer');
+    return;
+  }
+  if (!watching || !latestFrame) return;
+  if (changedSinceSeen && now - macLastSeen >= MAC_SEE_MS) {
+    if (showTvPicture('(The TV screen, newest.)')) status('Looked at the TV quietly');
+  }
+  if (changedSinceChance && undecided === 0 && now - macLastChance >= MAC_CHANCE_MS && now - lastSpokeAt >= QUIET_AFTER_TALK) {
+    macLastChance = now; changedSinceChance = false;
+    showTvPicture('(The TV screen, newest.)');
+    sendResponse('look');
+    status('Chance to comment on the TV');
+  }
+}
+setInterval(macTick, 250);
+
+// ---- 12.9: timing log (how long from the end of your question to the first sound of his answer) ----
+const tPending = {};            // speech item id -> timing entry
+const tLog = [];                // finished answers, newest last
+let answerEntry = null, awaitingEntry = null, respEntry = null, lastStopEntry = null;
+const tNow = () => performance.now();
+function tMark(e, name) { if (e && e.marks[name] == null) e.marks[name] = tNow(); }
+function timingFor(id) { return id ? tPending[id] : null; }
+function timingSpeechStarted(ev) {
+  if (!ev.item_id) return;
+  tPending[ev.item_id] = { id: ev.item_id, wall: Date.now(), startPhone: tNow(), startAudio: ev.audio_start_ms, marks: {}, heard: '', said: '' };
+}
+function timingSpeechStopped(ev) {
+  const now = tNow();
+  for (const k in tPending) if (now - (tPending[k].marks.stop || tPending[k].startPhone || now) > 120000) delete tPending[k];
+  const key = ev.item_id || ('x' + now);
+  let e = tPending[key];
+  if (!e) e = tPending[key] = { id: ev.item_id, marks: {}, heard: '', said: '' };
+  e.marks.stop = now; e.wall = Date.now();
+  // estimate when the person really stopped talking: when OpenAI noticed them start, plus how long the speech lasted
+  if (e.startPhone != null && ev.audio_end_ms != null && e.startAudio != null) e.realEnd = Math.min(now, e.startPhone + (ev.audio_end_ms - e.startAudio));
+  lastStopEntry = e;
+  if (mode === 'mac' && askFreshPicture()) e.marks.grabAsk = tNow();
+}
+function timingPictureArrived(at) {
+  for (const k in tPending) { const e = tPending[k]; if (e.marks.grabAsk != null && e.marks.grabGot == null && at >= e.marks.grabAsk) e.marks.grabGot = at; }
+}
+const secs = (ms) => (ms / 1000).toFixed(1) + ' s';
+function timingFinish(e, how) {
+  if (!e || e.done) return; e.done = true;
+  const m = e.marks, start = e.realEnd != null ? e.realEnd : m.stop, end = m.audio;
+  const parts = [];
+  if (e.realEnd != null) parts.push('waiting to be sure you finished ~' + secs(m.stop - e.realEnd));
+  if (m.words != null) parts.push('your words written out ' + secs(m.words - m.stop));
+  if (m.person != null && m.words != null) parts.push('TV-sound check ' + secs(m.person - m.words));
+  if (m.sent != null && m.person != null) parts.push('waiting for the picture or for him to be free ' + secs(m.sent - m.person));
+  if (end != null) parts.push('his thinking until his voice starts ' + secs(end - (m.sent != null ? m.sent : m.stop)));
+  const pic = m.grabAsk != null
+    ? (m.grabGot != null ? 'fresh picture from the Mac took ' + secs(m.grabGot - m.grabAsk) + (e.freshPic === false ? ' (but it was the one he already had)' : '') : 'fresh picture asked for, never arrived')
+    : (mode === 'mac' ? 'no Mac link, so no fresh picture' : '');
+  const line = new Date(e.wall || Date.now()).toLocaleTimeString() + (end != null ? '  TOTAL ' + secs(end - start) : '  ' + (how || 'no answer')) +
+    '\n  You: "' + (e.heard || '?').slice(0, 80) + '"' +
+    (e.said ? '\n  Igor: "' + e.said.slice(0, 80) + '"' : '') +
+    (parts.length ? '\n  ' + parts.join(', ') : '') + (pic ? '\n  ' + pic : '');
+  tLog.push(line); while (tLog.length > 30) tLog.shift();
+  if (end != null) status('Answered in ' + secs(end - start) + ' (see ⋯ › Timing and cost log)');
+  if ($('timingView').style.display === 'block') showTiming();
+}
+
+// ---- 12.9: cost meter, from OpenAI's own token counts on every reply ----
+// Dollars per 1M tokens, from OpenAI's pricing pages (read Dec 6, 2026). The mini's audio and picture prices are
+// taken from gpt-realtime-2.1-mini's listing, because the gpt-realtime-mini page doesn't list them (unverified).
+const PRICES = {
+  'gpt-realtime-mini': { tIn: 0.60, tCa: 0.06, tOut: 2.40, aIn: 10, aCa: 0.30, aOut: 20, iIn: 0.80, iCa: 0.08 },
+  'gpt-realtime':      { tIn: 4.00, tCa: 0.40, tOut: 16,   aIn: 32, aCa: 0.40, aOut: 64, iIn: 5.00, iCa: 0.50 },
+};
+let callModel = '', callStart = 0, meter = null;
+const kindQueue = [], respKind = {};
+function resetMeter() { meter = { pictures: 0, slips: 0, kinds: {} }; kindQueue.length = 0; tLog.length = 0; }
+resetMeter();
+function sendResponse(kind) {
+  kindQueue.push(kind);
+  if (kind === 'answer' && answerEntry) { tMark(answerEntry, 'sent'); awaitingEntry = answerEntry; answerEntry = null; }
   send({ type: 'response.create' });
-  status('Looked at the TV' + (f.changed ? ' (scene changed)' : ''));
-}, 500);
+}
+function costOf(u) {
+  const p = PRICES[callModel] || PRICES['gpt-realtime'];
+  const d = u.input_token_details || {}, cd = d.cached_tokens_details || {}, o = u.output_token_details || {};
+  const tIn = d.text_tokens || 0, aIn = d.audio_tokens || 0, iIn = d.image_tokens || 0;
+  let tC = cd.text_tokens, aC = cd.audio_tokens, iC = cd.image_tokens;
+  if (tC == null && aC == null && iC == null) {   // no breakdown given: spread the cached count evenly
+    const c = d.cached_tokens || 0, tot = (tIn + aIn + iIn) || 1; tC = c * tIn / tot; aC = c * aIn / tot; iC = c * iIn / tot;
+  }
+  tC = tC || 0; aC = aC || 0; iC = iC || 0;
+  return ((tIn - tC) * p.tIn + tC * p.tCa + (aIn - aC) * p.aIn + aC * p.aCa + (iIn - iC) * p.iIn + iC * p.iCa +
+    (o.text_tokens || 0) * p.tOut + (o.audio_tokens || 0) * p.aOut) / 1e6;
+}
+function meterAdd(kind, resp) {
+  const u = resp && resp.usage; if (!u || !meter) return;
+  const k = meter.kinds[kind] || (meter.kinds[kind] = { n: 0, usd: 0, tokIn: 0, cached: 0, spoke: 0 });
+  k.n++; k.usd += costOf(u); k.tokIn += u.input_tokens || 0; k.cached += (u.input_token_details && u.input_token_details.cached_tokens) || 0;
+  if ((resp.output || []).some(x => x.type === 'message')) k.spoke++;
+}
+const KIND_NAMES = { look: 'Chances to comment on a new TV picture', answer: 'Answers when someone talked to him', greet: 'Hello at the start', other: 'Follow-ups after a face change or saved line' };
+function showTiming() {
+  const mins = callStart ? (performance.now() - callStart) / 60000 : 0;
+  let total = 0; for (const k in meter.kinds) total += meter.kinds[k].usd;
+  const L = [];
+  L.push(VERSION_TEXT + '\nBrain: ' + (callModel || 'not connected yet') + '. Call time: ' + mins.toFixed(1) + ' min.');
+  L.push('\nCOST THIS CALL (from OpenAI\'s own token counts; the two speech-to-text streams are not included): $' + total.toFixed(3) +
+    (mins > 1 ? '  (about $' + (total / mins * 60).toFixed(2) + ' an hour at this rate)' : ''));
+  for (const k of ['look', 'answer', 'greet', 'other']) {
+    const x = meter.kinds[k]; if (!x) continue;
+    L.push('- ' + KIND_NAMES[k] + ': ' + x.n + (k === 'look' ? ' (he spoke on ' + x.spoke + ')' : '') + ', $' + x.usd.toFixed(3) + ' total, about $' + (x.usd / x.n).toFixed(4) +
+      ' each. He re-reads about ' + Math.round(x.tokIn / x.n) + ' tokens each time, ' + Math.round(100 * x.cached / Math.max(1, x.tokIn)) + '% at the cheap cached price.');
+  }
+  L.push('- TV pictures shown to him: ' + meter.pictures + '. "Stay quiet" slips caught and cut off: ' + meter.slips + '.');
+  L.push('\nANSWER TIMES, newest first (from when you stopped talking to the first sound of his answer):');
+  if (!tLog.length) L.push('None yet. Ask him something, like "Igor, what are we watching?"');
+  else L.push(tLog.slice().reverse().join('\n\n'));
+  $('timingText').textContent = L.join('\n');
+}
+$('timingItem').onclick = () => { closeMenu(); showTiming(); $('timingView').style.display = 'block'; };
+$('timingClose').onclick = () => { $('timingView').style.display = 'none'; };
+$('timingCopy').onclick = async () => {
+  const t = $('timingText').textContent;
+  try { await navigator.clipboard.writeText(t); $('timingCopy').textContent = 'Copied'; }
+  catch (_) { const r = document.createRange(); r.selectNodeContents($('timingText')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); $('timingCopy').textContent = 'Text selected: use the phone\'s Copy'; }
+  setTimeout(() => { $('timingCopy').textContent = 'Copy'; }, 2500);
+};
+
+// ---- 12.9: catch him saying a tool's name or "stay quiet" out loud, and cut it off ----
+const slipText = {};
+function checkSlip(ev) {
+  const id = ev.response_id || 'r';
+  if (slipText[id] === null) return;
+  slipText[id] = (slipText[id] || '') + (ev.delta || '');
+  const t = slipText[id].trim();
+  if (t.length > 40) { slipText[id] = null; return; }   // past the start of the line: it's real talk
+  const bad = /^[\s"'*([]*(stay(ing)?[\s_-]*(quiet|silent)|keep_watching|stay_quiet)/i.test(t) || /^[([*]/.test(t) ||
+    (respKind[id] === 'look' && /^keep[\s_-]*watching\b/i.test(t));
+  if (!bad) return;
+  slipText[id] = null;   // only once per reply
+  meter.slips++;
+  audioEl.muted = true; setTimeout(() => { audioEl.muted = false; }, 800);
+  send({ type: 'response.cancel' });
+  send({ type: 'output_audio_buffer.clear' });
+  lastSpokeAt = prevSpokeAt;   // a slip doesn't count as him talking
+  status('Cut off a slip: "' + t.slice(0, 30) + '"');
+}
 
 function waitIce(pc, ms) {
   return new Promise(res => {
@@ -568,7 +751,7 @@ async function startMacLink() {
   }
 }
 function stopMacLink() {
-  linkRun++; macLinked = false; pendingFrame = null; personPending = false;
+  linkRun++; macLinked = false; latestFrame = null; personPending = false; lastSeenFrameId = ''; changedSinceSeen = changedSinceChance = false; macLastSeen = macLastChance = -1e9;
   try { linkPc && linkPc.close(); } catch (_) {}
   linkPc = linkDc = null; tvTextIds.length = 0; tvWords.length = 0; micModelN = 0; micModelOk = false; stopsNoWords = 0;
 }
@@ -595,9 +778,11 @@ async function startCall(m) {
     audioEl.play().catch(() => {});
 
     status('Getting a short-lived key from the helper...');
-    const tr = await fetch(helper, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, voice, style: getStyle(), lines: savedLines() }) });
+    const tr = await fetch(helper, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, voice, style: getStyle(), brain: getBrain(), lines: savedLines() }) });
     const tj = await tr.json().catch(() => ({}));
     if (!tr.ok || !tj.key) throw new Error('Helper said: ' + (tj.error || tr.status));
+    callModel = tj.model || 'unknown (old helper)'; callStart = performance.now(); resetMeter();
+    $('version').textContent = 'Version 12.9 (timing log, fresher screen, sharper Igor) · brain: ' + callModel;
 
     pc = new RTCPeerConnection();
     pc.ontrack = (e) => {
@@ -634,14 +819,46 @@ async function startCall(m) {
     dc.onmessage = (e) => {
       let ev; try { ev = JSON.parse(e.data); } catch (_) { return; }
       switch (ev.type) {
-        case 'input_audio_buffer.speech_started': setState('listening'); break;
-        case 'input_audio_buffer.speech_stopped': setState(mode === 'mac' ? 'idle' : 'thinking'); if (mode === 'mac') macSpeechStopped(); break;
-        case 'output_audio_buffer.started': setState('speaking'); break;
-        case 'output_audio_buffer.stopped': setState('idle'); break;
-        case 'response.output_audio_transcript.done': case 'response.audio_transcript.done': igorSaid(ev.transcript || ''); break;
+        case 'input_audio_buffer.speech_started': setState('listening'); timingSpeechStarted(ev); break;
+        case 'input_audio_buffer.speech_stopped': setState(mode === 'mac' ? 'idle' : 'thinking'); timingSpeechStopped(ev); if (mode === 'mac') macSpeechStopped(); break;
+        case 'output_audio_buffer.started':
+          setState('speaking');
+          if (respEntry && respEntry.marks.audio == null) { tMark(respEntry, 'audio'); respEntry.audioPending = true; }
+          break;
+        case 'output_audio_buffer.stopped': case 'output_audio_buffer.cleared': setState('idle'); break;
+        case 'response.output_audio_transcript.delta': case 'response.audio_transcript.delta': checkSlip(ev); break;
+        case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
+          igorSaid(ev.transcript || '');
+          if (respEntry && ev.response_id === respEntry.respId) { respEntry.said = ev.transcript || ''; if (respEntry.audioPending) timingFinish(respEntry); }
+          break;
         case 'error': status('OpenAI error: ' + (ev.error && ev.error.message)); if (mode === 'mac') macError(ev.error); break;
-        case 'response.created': busy = true; break;
-        case 'response.done': busy = false; handleMoodCalls(ev.response); break;
+        case 'response.created': {
+          busy = true;
+          const id = ev.response && ev.response.id;
+          // replies the page asked for carry a kind; replies OpenAI started by itself (Just talk, Room) are answers
+          const kind = kindQueue.length ? kindQueue.shift() : 'answer';
+          if (id) respKind[id] = kind;
+          let e = null;
+          if (kind === 'answer') {
+            if (awaitingEntry) { e = awaitingEntry; awaitingEntry = null; }
+            else if (lastStopEntry && !lastStopEntry.respId && tNow() - lastStopEntry.marks.stop < 20000) e = lastStopEntry;
+          }
+          if (e) { e.respId = id; tMark(e, 'created'); respEntry = e; }
+          break;
+        }
+        case 'response.done': {
+          busy = false;
+          const r = ev.response || {};
+          meterAdd(respKind[r.id] || 'other', r);
+          if (respEntry && respEntry.respId === r.id && !respEntry.done) {
+            if (respEntry.marks.audio != null) timingFinish(respEntry);
+            else if (!(r.output || []).some(x => x.type === 'message')) timingFinish(respEntry, 'he chose not to answer out loud');
+            else { const e = respEntry; setTimeout(() => { if (e.marks.audio == null) timingFinish(e, 'no sound came (' + (r.status || '?') + ')'); else timingFinish(e); }, 8000); }
+          }
+          handleMoodCalls(r);
+          macTick();
+          break;
+        }
         case 'conversation.item.input_audio_transcription.completed': if (mode === 'mac') micHeard(ev.item_id, ev.transcript || ''); break;
         case 'conversation.item.added': case 'conversation.item.created': trackItem(ev.item); break;
       }
@@ -656,8 +873,8 @@ async function startCall(m) {
           'surprised for shocking moments. Change mood and keep talking in the same turn.',
         parameters: { type: 'object', properties: { mood: { type: 'string', enum: Object.keys(MOODS) } }, required: ['mood'] },
       }, {
-        type: 'function', name: 'stay_quiet',
-        description: 'Call this instead of talking when nothing new is worth a comment. Real buddies on a couch are quiet most of the time.',
+        type: 'function', name: 'keep_watching',
+        description: 'Use this instead of talking when nothing new is worth a comment. It makes no sound. Never say its name.',
         parameters: { type: 'object', properties: {} },
       }, {
         type: 'function', name: 'save_line',
@@ -686,7 +903,7 @@ async function startCall(m) {
       // (sent as a note in the chat, so his personality from the helper stays in charge)
       send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text',
         text: '(Your buddy just plopped down on the couch next to you. Greet him in one short line, in character.)' }] } });
-      send({ type: 'response.create' });
+      sendResponse('greet');
     };
 
     status('Connecting to OpenAI...');
