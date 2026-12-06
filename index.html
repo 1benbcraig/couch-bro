@@ -26,6 +26,15 @@
   #menu button { background: none; color: #eee; border-radius: 0; text-align: left; font-size: 19px; font-weight: 500; padding: 18px 22px; }
   #menu button + button { border-top: 1px solid #444; }
   #muteItem.on { color: #f5c542; }
+  #styleBtn { background: #333; color: #eee; font-size: 16px; padding: 10px 20px; }
+  #styleBtn.dark { background: #5a1f1f; }
+  #linesBtn { background: #333; color: #eee; font-size: 16px; padding: 10px 20px; }
+  #linesView { position: fixed; inset: 0; z-index: 10; background: #111; overflow-y: auto; padding: 24px; display: none; }
+  #linesView h2 { font-size: 20px; margin: 0 0 6px; }
+  #linesView p { color: #999; font-size: 14px; margin: 0 0 16px; }
+  .lineRow { display: flex; align-items: center; gap: 12px; border-top: 1px solid #333; padding: 12px 0; font-size: 17px; }
+  .lineRow span { flex: 1; }
+  .lineRow button { background: #522; color: #fdd; font-size: 15px; padding: 8px 14px; }
   #version { color: #888; font-size: 15px; padding: 12px 22px; border-bottom: 1px solid #444; }
 </style>
 </head>
@@ -41,12 +50,20 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 9 (moods)</div>
+  <div id="version">Version 12.2 (Mild / After Dark)</div>
+  <button id="watchItem" style="display:none">Pause watching</button>
+  <button id="flipItem" style="display:none">Flip eye direction</button>
   <button id="muteItem">Mute mic</button>
   <button id="debugItem">Hide debug info</button>
   <button id="hangItem">Hang up</button>
 </div>
 <div id="status">Not connected</div>
+<div id="linesView">
+  <h2>Saved lines</h2>
+  <p>Lines you asked him to save. He gets them every time he starts and may call back to them. Up to 50; the oldest drop off.</p>
+  <div id="linesList"></div>
+  <button id="linesClose" style="margin-top:18px">Close</button>
+</div>
 
 <div id="panel">
   <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
@@ -55,7 +72,13 @@
   <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="access code">
   <label for="voice">Voice</label>
   <input id="voice" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="cedar">
-  <button id="start">Start talking</button>
+  <button id="styleBtn">Style: After Dark (tap to switch)</button>
+  <button id="start">Just talk</button>
+  <button id="startWatch">Watch TV (screen-side camera at the TV)</button>
+  <button id="startRoom">Room (front camera, follows faces)</button>
+  <button id="startMac">Watch the Mac (show comes from the Mac, camera on the room)</button>
+  <button id="linesBtn">Saved lines (0)</button>
+  <video id="cam" playsinline muted autoplay style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none"></video>
 </div>
 
 <script type="module">
@@ -63,10 +86,46 @@ const $ = (id) => document.getElementById(id);
 $('helperUrl').value = localStorage.getItem('cb_helper') || '';
 $('code').value = localStorage.getItem('cb_code') || '';
 $('voice').value = localStorage.getItem('cb_voice') || 'cedar';
+// Mild (clean) or After Dark (swearing on). Remembered on this phone; After Dark unless you pick Mild.
+function getStyle() { return localStorage.getItem('cb_style') === 'mild' ? 'mild' : 'dark'; }
+function showStyle() {
+  const dark = getStyle() === 'dark';
+  $('styleBtn').textContent = 'Style: ' + (dark ? 'After Dark' : 'Mild') + ' (tap to switch)';
+  $('styleBtn').classList.toggle('dark', dark);
+}
+$('styleBtn').onclick = () => { localStorage.setItem('cb_style', getStyle() === 'dark' ? 'mild' : 'dark'); showStyle(); };
+showStyle();
 
 const status = (msg) => { $('status').textContent = msg; console.log('[couchbro]', msg); };
 
+// ---- saved lines: he saves a line when you ask; they go to him at every start ----
+const LINES_MAX = 50;
+function savedLines() { try { const a = JSON.parse(localStorage.getItem('cb_lines') || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } }
+function storeLines(a) { localStorage.setItem('cb_lines', JSON.stringify(a.slice(-LINES_MAX))); showLines(); }
+function saveLine(line) {
+  line = String(line || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!line) return false;
+  const a = savedLines().filter(x => x !== line); a.push(line); storeLines(a); return true;
+}
+function showLines() {
+  const a = savedLines();
+  $('linesBtn').textContent = 'Saved lines (' + a.length + ')';
+  const box = $('linesList'); box.textContent = '';
+  if (!a.length) { const e = document.createElement('div'); e.style.color = '#888'; e.textContent = 'None yet. While talking, tell him "save that line".'; box.appendChild(e); }
+  a.slice().reverse().forEach((line) => {
+    const row = document.createElement('div'); row.className = 'lineRow';
+    const t = document.createElement('span'); t.textContent = line;
+    const del = document.createElement('button'); del.textContent = 'Delete';
+    del.onclick = () => { storeLines(savedLines().filter(x => x !== line)); };
+    row.appendChild(t); row.appendChild(del); box.appendChild(row);
+  });
+}
+$('linesBtn').onclick = () => { showLines(); $('linesView').style.display = 'block'; };
+$('linesClose').onclick = () => { $('linesView').style.display = 'none'; };
+showLines();
+
 let pc = null, dc = null, micStream = null, analyser = null, audioCtx = null, agentState = 'connecting';
+let lastHeard = 0, mouthWarned = false;
 let mouthOpen = 0, blink = 1, nextBlink = performance.now() + 2500, lookX = 0, lookY = 0, lookT = 0;
 const audioEl = new Audio(); audioEl.autoplay = true; audioEl.playsInline = true;
 
@@ -95,12 +154,28 @@ function draw(now) {
     level = Math.min(1, Math.sqrt(sum / buf.length) * 6);
   }
   if (level < 0.06) level = 0;
+  // Backup: if he is speaking but the sound reader hears nothing, flap the mouth anyway
+  if (level > 0) lastHeard = now;
+  if (agentState === 'speaking' && now - lastHeard > 600) {
+    if (!mouthWarned) { mouthWarned = true; status('Mouth: backup mode (sound reader silent)'); }
+    level = 0.25 + 0.25 * Math.abs(Math.sin(now / 90)) * Math.abs(Math.sin(now / 237));
+  }
   mouthOpen += (level - mouthOpen) * (level > mouthOpen ? 0.7 : 0.3);
 
   for (const k in target) shown[k] = typeof target[k] === 'string' ? mixC(shown[k], target[k], 0.18) : shown[k] + (target[k] - shown[k]) * 0.12;
 
   if (now > nextBlink) { blink = 0; setTimeout(() => blink = 1, 120); nextBlink = now + 2000 + Math.random() * 4000; }
-  if (now > lookT) {
+  if ((mode === 'room' || mode === 'mac') && faces.length) {
+    if (now > faceSwitchT || focus >= faces.length) {
+      focus = faces.length > 1 && agentState !== 'speaking' ? (focus + 1) % faces.length : Math.min(focus, faces.length - 1);
+      faceSwitchT = now + 2500 + Math.random() * 2500;
+    }
+    const f = faces[focus], flip = localStorage.getItem('cb_flip') === 'on' ? -1 : 1;
+    lookX += ((-(f.x * 2 - 1) * 1.2 * flip) - lookX) * 0.25;
+    lookY += (((f.y * 2 - 1) * 0.8) - lookY) * 0.25;
+    lookX = Math.max(-1, Math.min(1, lookX)); lookY = Math.max(-1, Math.min(1, lookY));
+    lookT = now + 800;
+  } else if (now > lookT) {
     if (agentState === 'thinking') { lookX = 0.45; lookY = -0.9; }
     else { lookX = (Math.random() - .5) * 1; lookY = (Math.random() - .5) * 0.5; }
     lookT = now + (agentState === 'thinking' ? 400 : 1500 + Math.random() * 2000);
@@ -129,13 +204,13 @@ function draw(now) {
 }
 requestAnimationFrame(draw);
 
-function setState(s) { agentState = s; status((muted ? 'Mic off. ' : '') + 'Couch Bro is ' + s); }
+function setState(s) { if (s === 'speaking' && agentState !== 'speaking') lastHeard = performance.now(); agentState = s; status((muted ? 'Mic off. ' : '') + 'Couch Bro is ' + s); }
 
 function send(obj) { if (dc && dc.readyState === 'open') dc.send(JSON.stringify(obj)); }
 // when he calls set_mood: change the face, tell OpenAI it worked, and let him keep talking if he hadn't yet
 function handleMoodCalls(resp) {
   if (!resp || !resp.output) return;
-  let calls = 0, spoke = false;
+  let calls = 0, spoke = false, quiet = false;
   for (const item of resp.output) {
     if (item.type === 'message') spoke = true;
     if (item.type === 'function_call' && item.name === 'set_mood') {
@@ -145,12 +220,326 @@ function handleMoodCalls(resp) {
       send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: item.call_id, output: JSON.stringify({ ok }) } });
       calls++;
     }
+    if (item.type === 'function_call' && item.name === 'save_line') {
+      let args = {}; try { args = JSON.parse(item.arguments || '{}'); } catch (_) {}
+      const ok = saveLine(args.line);
+      status(ok ? 'Saved line: ' + String(args.line).slice(0, 60) : 'Save failed (no line given)');
+      send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: item.call_id,
+        output: JSON.stringify(ok ? { ok: true, saved: args.line, next: 'Now say "Saved:" and the line, nothing more.' } : { ok: false }) } });
+      calls++;
+    }
+    if (item.type === 'function_call' && item.name === 'stay_quiet') {
+      quiet = true;
+      send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: item.call_id, output: '{"ok":true}' } });
+      status('Watching quietly');
+    }
   }
-  if (calls && !spoke) send({ type: 'response.create' });
+  if (calls && !spoke && !quiet) send({ type: 'response.create' });
+}
+
+// ---- seeing: watch mode and room mode ----
+let camStream = null, busy = false, faces = [], focus = 0, faceSwitchT = 0, watching = true;
+const imgIds = [], userIds = [], roomImgIds = [], tvImgIds = [];
+const isImg = (id) => imgIds.includes(id) || roomImgIds.includes(id) || tvImgIds.includes(id);
+let itemN = 0;
+const WATCH_NOTE = 'New situation: you and your buddy are watching whatever is on his TV. It could be anything: YouTube, cooking, ' +
+  'nature, anime, a movie, sports. Nobody will tell you what it is; work it out from the pictures of the TV screen you get ' +
+  'every few seconds and from the sound you hear. Some of what you hear is the TV, not your buddy. Comment like a real ' +
+  'buddy on the couch: one short line now and then about what is actually on screen, a joke, a reaction, a guess about ' +
+  'what happens next. Most of the time say nothing and call stay_quiet. Never describe the picture like a narrator. ' +
+  'If your buddy talks to you directly, answer him.';
+const ROOM_NOTE = 'New situation: you are hanging out in the room with your buddy and maybe his wife. Now and then you get a ' +
+  'picture from your camera showing who is in front of you. More than one person may talk to you. You cannot always tell ' +
+  'who is talking from the sound, so if it matters, guess from what they say or just ask. Talk to them like real people ' +
+  'in the room, and include both of them when both are there.';
+
+function note(role, text) {
+  send({ type: 'conversation.item.create', item: { type: 'message', role, content: [{ type: 'input_text', text }] } });
+}
+// keep his memory short: drop old pictures and old heard audio
+function trackItem(item) {
+  // every mode: keep only the latest few minutes of talk (what he heard and what he said)
+  if (!item || !item.id || isImg(item.id) || item.type !== 'message') return;
+  if (item.role !== 'user' && item.role !== 'assistant') return;
+  userIds.push({ id: item.id, t: performance.now() });
+  pruneTalk();
+}
+// keep about the last 30 minutes of talk (at most 80 pieces), drop anything older
+const KEEP_MS = 30 * 60 * 1000, KEEP_MAX = 80;
+function pruneTalk() {
+  const now = performance.now();
+  while (userIds.length && (userIds.length > KEEP_MAX || now - userIds[0].t > KEEP_MS))
+    send({ type: 'conversation.item.delete', item_id: userIds.shift().id });
+}
+setInterval(pruneTalk, 60000);
+function sendPicture(textNote, list = imgIds, keep = 3) {
+  const v = $('cam'); if (!v.videoWidth) return false;
+  const W = 512, H = Math.round(W * v.videoHeight / v.videoWidth);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  c.getContext('2d').drawImage(v, 0, 0, W, H);
+  sendImageUrl(c.toDataURL('image/jpeg', 0.55), textNote, list, keep);
+  return true;
+}
+function sendImageUrl(url, textNote, list, keep) {
+  const id = 'img_' + Date.now().toString(36) + '_' + (itemN++);
+  list.push(id);
+  send({ type: 'conversation.item.create', item: { id, type: 'message', role: 'user', content: [
+    { type: 'input_text', text: textNote }, { type: 'input_image', image_url: url, detail: 'low' }] } });
+  while (list.length > keep) send({ type: 'conversation.item.delete', item_id: list.shift() });
+}
+// tiny grey thumbnail, to notice when the picture really changes
+const thumbC = document.createElement('canvas'); thumbC.width = 32; thumbC.height = 18;
+let lastThumb = null;
+function changeAmount() {
+  const v = $('cam'); if (!v.videoWidth) return 0;
+  const g = thumbC.getContext('2d', { willReadFrequently: true });
+  g.drawImage(v, 0, 0, 32, 18);
+  const d = g.getImageData(0, 0, 32, 18).data, cur = new Float32Array(32 * 18);
+  for (let i = 0; i < cur.length; i++) cur[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+  let diff = 0;
+  if (lastThumb) { for (let i = 0; i < cur.length; i++) diff += Math.abs(cur[i] - lastThumb[i]); diff /= cur.length; }
+  else diff = 999;
+  return { diff, cur };
+}
+let lastSent = 0;
+setInterval(() => {
+  if (mode !== 'watch' || !camStream || !dc || dc.readyState !== 'open' || !watching) return;
+  const now = performance.now();
+  if (busy || agentState === 'speaking' || now - lastSent < 4000) return;
+  const { diff, cur } = changeAmount();
+  // send when the scene changed, or at least every 15 seconds
+  if (diff > 10 || now - lastSent > 15000) {
+    lastThumb = cur;
+    if (sendPicture('(Newest picture of the TV screen. Say one short line if something is worth it; otherwise call stay_quiet.)')) {
+      lastSent = now;
+      send({ type: 'response.create' });
+      status('Looked at the TV' + (diff > 10 && diff < 999 ? ' (scene changed)' : ''));
+    }
+  }
+}, 1000);
+
+// room mode: find faces on the phone itself (MediaPipe), every frame-ish
+let detector = null, lastFaceCount = 0, lastRoomPic = 0;
+async function loadFaces() {
+  try {
+    status('Loading face finder...');
+    const mp = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs');
+    const files = await mp.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm');
+    detector = await mp.FaceDetector.createFromOptions(files, {
+      baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite' },
+      runningMode: 'VIDEO', minDetectionConfidence: 0.5 });
+    status('Face finder ready');
+  } catch (err) { status('Face finder failed: ' + err.message); detector = null; }
+}
+setInterval(() => {
+  if ((mode !== 'room' && mode !== 'mac') || !camStream || !detector) return;
+  const v = $('cam'); if (!v.videoWidth) return;
+  try {
+    const r = detector.detectForVideo(v, performance.now());
+    faces = (r.detections || []).filter(d => d.boundingBox).map(d => ({
+      x: (d.boundingBox.originX + d.boundingBox.width / 2) / v.videoWidth,
+      y: (d.boundingBox.originY + d.boundingBox.height / 2) / v.videoHeight,
+      size: d.boundingBox.width })).sort((a, b) => a.x - b.x);
+  } catch (_) {}
+  const now = performance.now();
+  if (faces.length !== lastFaceCount && dc && dc.readyState === 'open') {
+    lastFaceCount = faces.length;
+    status('Faces: ' + faces.length);
+    note('system', faces.length === 0 ? '(Nobody is in front of your camera right now.)'
+      : '(You now see ' + faces.length + (faces.length === 1 ? ' person' : ' people') + ' in front of you.)');
+  }
+  // a picture every 10 seconds (every 30 in Mac mode) so he knows who is there (no forced reply)
+  if (faces.length && now - lastRoomPic > (mode === 'mac' ? 30000 : 10000) && !busy && agentState !== 'speaking') {
+    lastRoomPic = now;
+    if (mode === 'mac') sendPicture('(Picture from your own camera of who is on the couch with you right now. This is the room, not the TV. No need to mention it unless it matters.)', roomImgIds, 1);
+    else sendPicture('(Picture from your camera of who is in front of you right now. No need to mention it unless it matters.)');
+  }
+}, 120);
+
+$('watchItem').onclick = () => { closeMenu(); watching = !watching;
+  $('watchItem').textContent = watching ? 'Pause watching' : 'Resume watching';
+  status(watching ? 'Watching again' : 'Watching paused'); };
+$('flipItem').onclick = () => { closeMenu();
+  localStorage.setItem('cb_flip', localStorage.getItem('cb_flip') === 'on' ? 'off' : 'on');
+  status('Eye direction flipped'); };
+
+// ---- Mac feed mode: the show comes from the Mac page (picture + its words), the phone camera watches the room ----
+const MAC_NOTE = 'New situation: you and your buddy are on the couch watching his TV. It could be anything: YouTube, cooking, ' +
+  'nature, a movie, sports. Every few seconds you get a picture of the TV screen, sent straight from the TV, plus the words ' +
+  'people on the TV are saying, written out for you as "TV sound" notes. Now and then you also get a picture from your own camera ' +
+  'showing who is on the couch with you. That is the room, not the TV. Anything you hear out loud is the people on the couch ' +
+  'talking: your buddy and maybe his wife. Comment like a real buddy: one short line now and then about what is actually happening ' +
+  'on the TV, a joke, a reaction, a guess about what happens next. Most of the time say nothing and call stay_quiet. ' +
+  'Never describe the picture like a narrator. When the people on the couch talk to you, answer them.';
+const MIC_MODELS = ['gpt-4o-transcribe', 'gpt-4o-mini-transcribe', 'gpt-transcribe', 'whisper-1'];
+let micModelN = 0, micModelOk = false, stopsNoWords = 0;
+let linkPc = null, linkDc = null, linkRun = 0, lastOfferId = '';
+const tvTextIds = [], tvWords = [];   // tvWords: {t, item, words}
+const parts = {};                      // picture pieces arriving from the Mac
+let pendingFrame = null, personPending = false, undecided = 0, macLinked = false;
+const STOP = new Set('the and you that this was for are with his her they have not but what all were when your can said there use from just its about out then them she him into has more her two like one our get got yeah okay well oh uh um hey'.split(' '));
+const wordsOf = (text) => (text || '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/'/g, '').split(/\s+/).filter(Boolean);
+
+async function helperCall(body) {
+  const helper = $('helperUrl').value.trim().replace(/\/+$/, '');
+  const r = await fetch(helper, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: $('code').value.trim(), ...body }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('helper said ' + r.status));
+  return j;
+}
+const pause = (ms) => new Promise(r => setTimeout(r, ms));
+
+// if OpenAI turns down the speech-to-text model for the room mic, try the next one
+function nextMicModel() {
+  if (micModelOk || micModelN >= MIC_MODELS.length - 1) return;
+  micModelN++; stopsNoWords = 0;
+  status('Room mic words: trying ' + MIC_MODELS[micModelN]);
+  send({ type: 'session.update', session: { type: 'realtime', audio: { input: { transcription: { model: MIC_MODELS[micModelN] } } } } });
+}
+// no words back after 4 bits of speech: the model is silently not working, try the next one
+function macSpeechStopped() { if (!micModelOk && ++stopsNoWords >= 4) nextMicModel(); }
+function macError(err) {
+  const msg = ((err && err.message) || '').toLowerCase();
+  if (!micModelOk && msg.includes('transcri') && micModelN < MIC_MODELS.length - 1) {
+    micModelN++; stopsNoWords = 0;
+    status('Room mic words: trying ' + MIC_MODELS[micModelN]);
+    send({ type: 'session.update', session: { type: 'realtime', audio: { input: { transcription: { model: MIC_MODELS[micModelN] } } } } });
+  }
+}
+
+// what came from the Mac
+function onMacMessage(m) {
+  if (m.t === 'frame') {
+    const p = parts[m.id] || (parts[m.id] = []);
+    p[m.i] = m.d;
+    if (p.filter(x => x !== undefined).length === m.of) {
+      pendingFrame = { url: p.join(''), changed: m.changed, at: performance.now() };
+      for (const k in parts) delete parts[k];
+    }
+  } else if (m.t === 'hearing' || m.t === 'heard') {
+    const now = performance.now();
+    const old = tvWords.find(x => x.item === m.item);
+    if (old) { old.words = wordsOf(m.text); old.t = now; } else tvWords.push({ t: now, item: m.item, words: wordsOf(m.text) });
+    while (tvWords.length && now - tvWords[0].t > 30000) tvWords.shift();
+    if (m.t === 'heard' && m.text) {
+      const id = 'tv_' + Date.now().toString(36) + '_' + (itemN++);
+      tvTextIds.push({ id, t: now });
+      send({ type: 'conversation.item.create', item: { id, type: 'message', role: 'system',
+        content: [{ type: 'input_text', text: 'TV sound (what people on the TV just said, not your buddy): "' + m.text + '"' }] } });
+      // keep only the last 5 minutes of TV words
+      while (tvTextIds.length && (tvTextIds.length > 40 || now - tvTextIds[0].t > 5 * 60 * 1000))
+        send({ type: 'conversation.item.delete', item_id: tvTextIds.shift().id });
+    }
+  } else if (m.t === 'hello') {
+    status('Mac feed connected');
+  }
+}
+
+// "compare words": the room mic also hears the TV through the air.
+// If what the mic heard matches what the TV just said, it was the TV: throw it away.
+function isTvEcho(heard) {
+  const words = wordsOf(heard);
+  const recent = new Set();
+  for (const x of tvWords) if (performance.now() - x.t < 30000) for (const w of x.words) recent.add(w);
+  if (!recent.size || !words.length) return false;
+  const content = words.filter(w => w.length >= 3 && !STOP.has(w));
+  if (content.length) return content.filter(w => recent.has(w)).length / content.length >= 0.5;
+  return words.every(w => recent.has(w));
+}
+function dropItem(id) {
+  const i = userIds.findIndex(x => x.id === id); if (i >= 0) userIds.splice(i, 1);
+  send({ type: 'conversation.item.delete', item_id: id });
+}
+async function micHeard(itemId, transcript) {
+  micModelOk = true;
+  undecided++;
+  try {
+    const text = transcript.trim();
+    if (!wordsOf(text).length) { dropItem(itemId); return; }
+    if (!isTvEcho(text)) await pause(1500);   // give the TV words a moment to catch up
+    if (isTvEcho(text)) { dropItem(itemId); status('Ignored TV sound: ' + text.slice(0, 60)); return; }
+    if (!macLinked) status('Heard: ' + text.slice(0, 60) + ' (no Mac feed, so this may be the TV)');
+    else status('Heard you: ' + text.slice(0, 60));
+    personPending = true;
+  } finally { undecided--; }
+}
+
+// every half second: answer a person first, else show him the newest TV picture
+let macLastSent = 0;
+setInterval(() => {
+  if (mode !== 'mac' || !dc || dc.readyState !== 'open') return;
+  const now = performance.now();
+  if (busy || agentState === 'speaking') return;
+  if (personPending) { personPending = false; macLastSent = now; send({ type: 'response.create' }); return; }
+  if (!pendingFrame || !watching || now - macLastSent < 4000) return;
+  if (undecided > 0 && now - pendingFrame.at < 3000) return;   // wait for the mic check so TV sound isn't paid for twice
+  const f = pendingFrame; pendingFrame = null; macLastSent = now;
+  sendImageUrl(f.url, '(Newest picture of the TV screen, straight from the TV. Say one short line if something is worth it; otherwise call stay_quiet.)', tvImgIds, 2);
+  send({ type: 'response.create' });
+  status('Looked at the TV' + (f.changed ? ' (scene changed)' : ''));
+}, 500);
+
+function waitIce(pc, ms) {
+  return new Promise(res => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const t = setTimeout(res, ms);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+}
+// link to the Mac page: read its hello from the helper, answer, then talk directly over Wi-Fi
+async function startMacLink() {
+  const run = ++linkRun;
+  while (run === linkRun && mode === 'mac') {
+    try {
+      status('Looking for the Mac feed page...');
+      let offer = null;
+      while (run === linkRun && !offer) {
+        const g = await helperCall({ action: 'pair_get', role: 'offer' }).catch(e => { status('Mac link: ' + e.message); return {}; });
+        if (g.value && g.value.id && g.value.id !== lastOfferId) offer = g.value;
+        else await pause(2000);
+      }
+      if (run !== linkRun) return;
+      lastOfferId = offer.id;
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      linkPc = pc;
+      let opened = false, closed = false;
+      pc.ondatachannel = (e) => {
+        linkDc = e.channel;
+        linkDc.onopen = () => { opened = true; macLinked = true; status('Mac feed connected');
+          try { linkDc.send(JSON.stringify({ t: 'status', text: 'phone linked' })); } catch (_) {} };
+        linkDc.onclose = () => { closed = true; macLinked = false; };
+        linkDc.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (_) { return; } onMacMessage(m); };
+      };
+      await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+      await pc.setLocalDescription(await pc.createAnswer());
+      await waitIce(pc, 4000);
+      await helperCall({ action: 'pair_put', role: 'answer', id: offer.id, sdp: pc.localDescription.sdp });
+      status('Answered the Mac, connecting...');
+      const t0 = performance.now();
+      while (run === linkRun && !opened && performance.now() - t0 < 20000) await pause(500);
+      if (!opened) { status('Mac link did not connect (' + pc.iceConnectionState + '). Reload the Mac page to try again.'); try { pc.close(); } catch (_) {} continue; }
+      while (run === linkRun && !closed && !['failed', 'closed', 'disconnected'].includes(pc.connectionState)) await pause(1000);
+      if (run !== linkRun) return;
+      macLinked = false;
+      status('Mac feed lost, looking again...');
+      try { pc.close(); } catch (_) {}
+    } catch (e) {
+      status('Mac link error: ' + e.message);
+      await pause(4000);
+    }
+  }
+}
+function stopMacLink() {
+  linkRun++; macLinked = false; pendingFrame = null; personPending = false;
+  try { linkPc && linkPc.close(); } catch (_) {}
+  linkPc = linkDc = null; tvTextIds.length = 0; tvWords.length = 0; micModelN = 0; micModelOk = false; stopsNoWords = 0;
 }
 
 // ---- connect straight to OpenAI ----
-$('start').onclick = async () => {
+let mode = 'talk';
+async function startCall(m) {
+  mode = m;
   const helper = $('helperUrl').value.trim().replace(/\/+$/, '');
   const code = $('code').value.trim();
   const voice = $('voice').value.trim() || 'cedar';
@@ -164,10 +553,12 @@ $('start').onclick = async () => {
   try {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     await audioCtx.resume();
+    // iPhone can pause the sound reader when the mic turns on; restart it whenever that happens
+    audioCtx.onstatechange = () => { if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {}); };
     audioEl.play().catch(() => {});
 
     status('Getting a short-lived key from the helper...');
-    const tr = await fetch(helper, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, voice }) });
+    const tr = await fetch(helper, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, voice, style: getStyle(), lines: savedLines() }) });
     const tj = await tr.json().catch(() => ({}));
     if (!tr.ok || !tj.key) throw new Error('Helper said: ' + (tj.error || tr.status));
 
@@ -180,6 +571,7 @@ $('start').onclick = async () => {
         analyser.fftSize = 256;
         analyser.smoothingTimeConstant = 0;
         src.connect(analyser);
+        audioCtx.resume().catch(() => {});
       } catch (err) { console.warn('mouth analyser failed', err); }
     };
     pc.onconnectionstatechange = () => {
@@ -189,17 +581,31 @@ $('start').onclick = async () => {
     status('Turning on the mic...');
     micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     pc.addTrack(micStream.getTracks()[0]);
+    audioCtx.resume().catch(() => {});
+    if (mode !== 'talk') {
+      status('Turning on the camera...');
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({ video: {
+          facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
+        $('cam').srcObject = camStream;
+        await $('cam').play().catch(() => {});
+      } catch (err) { status('Camera failed: ' + err.message); camStream = null; }
+      audioCtx.resume().catch(() => {});
+    }
 
     dc = pc.createDataChannel('oai-events');
     dc.onmessage = (e) => {
       let ev; try { ev = JSON.parse(e.data); } catch (_) { return; }
       switch (ev.type) {
         case 'input_audio_buffer.speech_started': setState('listening'); break;
-        case 'input_audio_buffer.speech_stopped': setState('thinking'); break;
+        case 'input_audio_buffer.speech_stopped': setState(mode === 'mac' ? 'idle' : 'thinking'); if (mode === 'mac') macSpeechStopped(); break;
         case 'output_audio_buffer.started': setState('speaking'); break;
         case 'output_audio_buffer.stopped': setState('idle'); break;
-        case 'error': status('OpenAI error: ' + (ev.error && ev.error.message)); break;
-        case 'response.done': handleMoodCalls(ev.response); break;
+        case 'error': status('OpenAI error: ' + (ev.error && ev.error.message)); if (mode === 'mac') macError(ev.error); break;
+        case 'response.created': busy = true; break;
+        case 'response.done': busy = false; handleMoodCalls(ev.response); break;
+        case 'conversation.item.input_audio_transcription.completed': if (mode === 'mac') micHeard(ev.item_id, ev.transcript || ''); break;
+        case 'conversation.item.added': case 'conversation.item.created': trackItem(ev.item); break;
       }
     };
     dc.onopen = () => {
@@ -211,7 +617,33 @@ $('start').onclick = async () => {
           'chill is your resting face, happy for good news and big plays, annoyed for bad calls and dumb takes, ' +
           'surprised for shocking moments. Change mood and keep talking in the same turn.',
         parameters: { type: 'object', properties: { mood: { type: 'string', enum: Object.keys(MOODS) } }, required: ['mood'] },
+      }, {
+        type: 'function', name: 'stay_quiet',
+        description: 'Call this instead of talking when nothing new is worth a comment. Real buddies on a couch are quiet most of the time.',
+        parameters: { type: 'object', properties: {} },
+      }, {
+        type: 'function', name: 'save_line',
+        description: 'Save a line for good. Call this whenever anyone on the couch asks you to save, keep, remember, write down or ' +
+          'bookmark a line, a joke or something somebody said, in any wording ("save that", "put that in the book", "remember that one"). ' +
+          'Usually they mean your last line; save it word for word as you said it. If they want more than one saved, call this once per line. ' +
+          'After saving, say "Saved:" and then the line, and nothing else.',
+        parameters: { type: 'object', properties: { line: { type: 'string', description: 'The exact line to save.' } }, required: ['line'] },
       }] } });
+      if (mode === 'watch') {
+        // TV talk should not trigger or cut off his replies; the page decides when he gets a turn
+        send({ type: 'session.update', session: { type: 'realtime', audio: { input: { turn_detection: {
+          type: 'semantic_vad', eagerness: 'low', create_response: false, interrupt_response: false } } } } });
+        note('system', WATCH_NOTE);
+      } else if (mode === 'room') {
+        note('system', ROOM_NOTE);
+      } else if (mode === 'mac') {
+        // the room mic: no automatic replies (it also hears the TV); the page decides who spoke
+        send({ type: 'session.update', session: { type: 'realtime', audio: { input: {
+          turn_detection: { type: 'semantic_vad', eagerness: 'low', create_response: false, interrupt_response: false },
+          transcription: { model: MIC_MODELS[micModelN] } } } } });
+        note('system', MAC_NOTE);
+        startMacLink();
+      }
       // greeting
       // (sent as a note in the chat, so his personality from the helper stays in charge)
       send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text',
@@ -229,17 +661,28 @@ $('start').onclick = async () => {
     if (!sr.ok) throw new Error('OpenAI said ' + sr.status + ': ' + (await sr.text()).slice(0, 200));
     await pc.setRemoteDescription({ type: 'answer', sdp: await sr.text() });
     $('menuBtn').style.display = 'block';
+    if (mode === 'watch') { watching = true; $('watchItem').textContent = 'Pause watching'; $('watchItem').style.display = 'block'; }
+    if (mode === 'room' || mode === 'mac') { $('flipItem').style.display = 'block'; loadFaces(); }
+    if (mode === 'mac') { watching = true; $('watchItem').textContent = 'Pause watching'; $('watchItem').style.display = 'block'; }
   } catch (e) {
     console.error(e);
     endCall('Error: ' + (e && e.message ? e.message : String(e)));
   }
-};
+}
+$('start').onclick = () => startCall('talk');
+$('startWatch').onclick = () => startCall('watch');
+$('startRoom').onclick = () => startCall('room');
+$('startMac').onclick = () => startCall('mac');
 document.body.addEventListener('click', () => audioEl.play().catch(() => {}), { passive: true });
 
 function endCall(msg) {
   try { dc && dc.close(); } catch (_) {}
   try { pc && pc.close(); } catch (_) {}
   try { micStream && micStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+  try { camStream && camStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+  stopMacLink();
+  camStream = null; faces = []; busy = false; imgIds.length = 0; userIds.length = 0; roomImgIds.length = 0; tvImgIds.length = 0;
+  $('watchItem').style.display = 'none'; $('flipItem').style.display = 'none';
   pc = dc = micStream = analyser = null;
   agentState = 'idle';
   setMood(RESTING);

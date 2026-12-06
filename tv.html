@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="couch-bro-icon.png">
+<title>Couch Bro: Mac feed</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font-family: -apple-system, system-ui, sans-serif; padding: 28px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .ver { color: #888; font-size: 14px; margin-bottom: 20px; }
+  label { display: block; font-size: 14px; color: #aaa; margin: 14px 0 6px; }
+  input { width: min(90vw, 460px); font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #555; background: #222; color: #fff; }
+  button { font-size: 18px; padding: 12px 24px; border-radius: 10px; border: 0; background: #f5c542; color: #111; font-weight: 600; margin: 20px 12px 0 0; cursor: pointer; }
+  button.quiet { background: #333; color: #eee; }
+  #rows { margin-top: 24px; display: grid; grid-template-columns: 150px 1fr; gap: 8px 14px; font-size: 16px; max-width: 900px; }
+  #rows div:nth-child(odd) { color: #888; }
+  .good { color: #7fd17f; } .bad { color: #f08080; }
+  video { margin-top: 20px; width: 320px; border: 1px solid #333; border-radius: 6px; background: #000; }
+  #log { margin-top: 16px; font-size: 12px; color: #777; white-space: pre-wrap; max-height: 200px; overflow: auto; max-width: 900px; }
+</style>
+</head>
+<body>
+<h1>Couch Bro: Mac feed</h1>
+<div class="ver">Mac feed version 1.0 (goes with phone Version 12.0 or later)</div>
+
+<label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
+<input id="helperUrl" autocomplete="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
+<label for="code">Access code (the word you made up)</label>
+<input id="code" type="password" autocomplete="off" spellcheck="false" placeholder="access code">
+<br>
+<button id="start">Start: pick the YouTube tab</button>
+<button id="stop" class="quiet" style="display:none">Stop</button>
+
+<div id="rows">
+  <div>Show picture</div><div id="sPic">not shared yet</div>
+  <div>Show sound</div><div id="sSound">not shared yet</div>
+  <div>Sound to words</div><div id="sWords">off</div>
+  <div>Phone link</div><div id="sPhone">off</div>
+  <div>Last words heard</div><div id="sHeard">-</div>
+  <div>Pictures sent</div><div id="sSent">0</div>
+</div>
+<video id="preview" muted playsinline autoplay></video>
+<div id="log"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+$('helperUrl').value = localStorage.getItem('cb_helper') || '';
+$('code').value = localStorage.getItem('cb_code') || '';
+const show = (id, text, cls) => { $(id).textContent = text; $(id).className = cls || ''; };
+function log(msg) { console.log('[macfeed]', msg); const l = $('log'); l.textContent = new Date().toLocaleTimeString() + '  ' + msg + '\n' + l.textContent.slice(0, 4000); }
+
+let helper = '', code = '', running = false;
+let shareStream = null, videoTrack = null, audioTrack = null, grabber = null;
+async function callHelper(body) {
+  const r = await fetch(helper, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, ...body }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('helper said ' + r.status));
+  return j;
+}
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// ---- a timer that keeps ticking when this tab is in the background ----
+const tickWorker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000)'], { type: 'text/javascript' })));
+tickWorker.onmessage = () => { if (running) frameTick().catch(e => log('picture error: ' + e.message)); };
+
+// ---- 1. share the tab ----
+$('start').onclick = async () => {
+  helper = $('helperUrl').value.trim().replace(/\/+$/, '');
+  code = $('code').value.trim();
+  if (!helper.startsWith('https://')) { show('sPic', 'Paste the helper address first', 'bad'); return; }
+  if (!code) { show('sPic', 'Type your access code first', 'bad'); return; }
+  localStorage.setItem('cb_helper', helper); localStorage.setItem('cb_code', code);
+  try {
+    shareStream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 5, max: 10 } },
+      audio: { suppressLocalAudioPlayback: false, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      systemAudio: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'include', preferCurrentTab: false,
+    });
+  } catch (e) { show('sPic', 'Sharing was cancelled (' + e.message + ')', 'bad'); return; }
+  videoTrack = shareStream.getVideoTracks()[0] || null;
+  audioTrack = shareStream.getAudioTracks()[0] || null;
+  $('preview').srcObject = shareStream;
+  const surface = videoTrack && videoTrack.getSettings ? videoTrack.getSettings().displaySurface : '';
+  show('sPic', videoTrack ? 'shared (' + (surface || 'unknown kind') + ')' : 'no picture', videoTrack ? 'good' : 'bad');
+  show('sSound', audioTrack ? 'shared' : 'NO SOUND. Stop, then pick a Chrome Tab and keep "Also share tab audio" on.', audioTrack ? 'good' : 'bad');
+  if (videoTrack && window.ImageCapture) { try { grabber = new ImageCapture(videoTrack); } catch (_) { grabber = null; } }
+  shareStream.getTracks().forEach(t => t.onended = () => { log('sharing ended in Chrome'); stopAll('Sharing stopped'); });
+  running = true;
+  $('start').style.display = 'none'; $('stop').style.display = 'inline-block';
+  if (audioTrack) startWords(); else show('sWords', 'off (no sound shared)', 'bad');
+  startPhoneLink();
+};
+$('stop').onclick = () => stopAll('Stopped');
+
+function stopAll(why) {
+  running = false;
+  try { shareStream && shareStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+  try { wordsPc && wordsPc.close(); } catch (_) {}
+  try { linkPc && linkPc.close(); } catch (_) {}
+  shareStream = videoTrack = audioTrack = grabber = wordsPc = linkPc = linkDc = null;
+  $('preview').srcObject = null;
+  show('sPic', why); show('sSound', '-'); show('sWords', 'off'); show('sPhone', 'off');
+  $('start').style.display = 'inline-block'; $('stop').style.display = 'none';
+}
+
+// ---- 2. sound to words (an OpenAI speech-to-text call that only listens) ----
+let wordsPc = null, wordsTries = 0;
+async function startWords() {
+  if (!running || !audioTrack) return;
+  try {
+    show('sWords', 'connecting...');
+    const k = await callHelper({ action: 'tv_key' });
+    log('speech-to-text model: ' + k.model);
+    const pc = new RTCPeerConnection(); wordsPc = pc;
+    pc.addTrack(audioTrack, shareStream);
+    const dc = pc.createDataChannel('oai-events');
+    const partial = {};
+    dc.onmessage = (e) => {
+      let ev; try { ev = JSON.parse(e.data); } catch (_) { return; }
+      if (ev.type === 'conversation.item.input_audio_transcription.delta') {
+        partial[ev.item_id] = (partial[ev.item_id] || '') + (ev.delta || '');
+        sendToPhone({ t: 'hearing', item: ev.item_id, text: partial[ev.item_id] });
+      } else if (ev.type === 'conversation.item.input_audio_transcription.completed') {
+        const text = (ev.transcript || '').trim();
+        delete partial[ev.item_id];
+        if (text) { show('sHeard', text.slice(0, 200)); sendToPhone({ t: 'heard', item: ev.item_id, text }); }
+        wordsTries = 0;
+      } else if (ev.type === 'error') {
+        log('OpenAI error: ' + (ev.error && ev.error.message));
+        show('sWords', 'OpenAI error: ' + (ev.error && ev.error.message), 'bad');
+      } else if (ev.type === 'session.created' || ev.type === 'session.updated' || ev.type === 'transcription_session.created') {
+        log('speech-to-text session ready');
+      }
+    };
+    dc.onopen = () => show('sWords', 'on (' + k.model + ')', 'good');
+    pc.onconnectionstatechange = () => {
+      if (['failed', 'disconnected', 'closed'].includes(pc.connectionState) && pc === wordsPc && running) {
+        show('sWords', 'dropped (' + pc.connectionState + '), reconnecting...', 'bad');
+        log('speech-to-text dropped: ' + pc.connectionState);
+        try { pc.close(); } catch (_) {}
+        retryWords();
+      }
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    const r = await fetch('https://api.openai.com/v1/realtime/calls', {
+      method: 'POST', body: offer.sdp, headers: { 'Authorization': 'Bearer ' + k.key, 'Content-Type': 'application/sdp' } });
+    if (!r.ok) throw new Error('OpenAI said ' + r.status + ': ' + (await r.text()).slice(0, 300));
+    await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+  } catch (e) {
+    log('speech-to-text failed: ' + e.message);
+    show('sWords', 'failed: ' + e.message, 'bad');
+    retryWords();
+  }
+}
+async function retryWords() {
+  wordsTries++;
+  if (wordsTries > 5) { show('sWords', 'gave up after 5 tries; pictures still go to the phone. See the log below.', 'bad'); return; }
+  await sleep(4000 * wordsTries);
+  startWords();
+}
+
+// ---- 3. link to the phone (direct over Wi-Fi; the helper only passes the hello) ----
+let linkPc = null, linkDc = null, linkId = '';
+function sendToPhone(obj) { if (linkDc && linkDc.readyState === 'open') { try { linkDc.send(JSON.stringify(obj)); } catch (_) {} } }
+function waitIce(pc, ms) {
+  return new Promise(res => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const t = setTimeout(res, ms);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+}
+async function startPhoneLink() {
+  while (running) {
+    try {
+      show('sPhone', 'getting ready...');
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      linkPc = pc;
+      const dc = pc.createDataChannel('tvfeed', { ordered: true });
+      linkDc = dc;
+      let opened = false, closed = false;
+      dc.onopen = () => { opened = true; show('sPhone', 'connected', 'good'); log('phone linked'); sendToPhone({ t: 'hello', v: 'macfeed-1.0' }); lastFrameSent = 0; };
+      dc.onclose = () => { closed = true; };
+      dc.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } if (m.t === 'status') log('phone: ' + m.text); };
+      await pc.setLocalDescription(await pc.createOffer());
+      await waitIce(pc, 4000);
+      linkId = Math.random().toString(36).slice(2, 10);
+      await callHelper({ action: 'pair_put', role: 'offer', id: linkId, sdp: pc.localDescription.sdp });
+      show('sPhone', 'waiting for the phone (start "Watch the Mac" on the phone)');
+      log('hello posted, id ' + linkId);
+      // wait up to 25 minutes for the phone's answer
+      const until = Date.now() + 25 * 60 * 1000;
+      let answered = false;
+      while (running && !answered && Date.now() < until) {
+        await sleep(1500);
+        const a = await callHelper({ action: 'pair_get', role: 'answer' }).catch(e => { log('pair check failed: ' + e.message); return {}; });
+        if (a.value && a.value.id === linkId) {
+          await pc.setRemoteDescription({ type: 'answer', sdp: a.value.sdp });
+          answered = true; show('sPhone', 'phone answered, connecting...');
+        }
+      }
+      if (!answered) { try { pc.close(); } catch (_) {} continue; }
+      // give it 20 seconds to connect
+      const t0 = Date.now();
+      while (running && !opened && Date.now() - t0 < 20000) await sleep(500);
+      if (!opened) { log('direct link did not open (connection: ' + pc.connectionState + ', ice: ' + pc.iceConnectionState + ')'); show('sPhone', 'could not connect directly; trying again', 'bad'); try { pc.close(); } catch (_) {} await sleep(2000); continue; }
+      // stay here until it breaks
+      while (running && !closed && !['failed', 'closed', 'disconnected'].includes(pc.connectionState)) await sleep(1000);
+      if (!running) return;
+      log('phone link lost (' + pc.connectionState + ')');
+      show('sPhone', 'lost, reconnecting...', 'bad');
+      try { pc.close(); } catch (_) {}
+      await sleep(2000);
+    } catch (e) {
+      log('phone link error: ' + e.message);
+      show('sPhone', 'error: ' + e.message, 'bad');
+      await sleep(5000);
+    }
+  }
+}
+
+// ---- 4. pictures: send when the scene changes (at most every 4 s) or every 15 s ----
+const thumbC = document.createElement('canvas'); thumbC.width = 32; thumbC.height = 18;
+const bigC = document.createElement('canvas');
+let lastThumb = null, lastFrameSent = 0, sentCount = 0, frameN = 0, grabbing = false;
+async function grab() {
+  if (grabber) { try { return await grabber.grabFrame(); } catch (_) {} }
+  const v = $('preview'); return v.videoWidth ? v : null;
+}
+async function frameTick() {
+  if (!videoTrack || !linkDc || linkDc.readyState !== 'open' || grabbing) return;
+  const now = performance.now();
+  if (now - lastFrameSent < 4000) return;
+  grabbing = true;
+  let src = null;
+  try {
+    src = await grab(); if (!src) return;
+    const w = src.width || src.videoWidth, h = src.height || src.videoHeight; if (!w || !h) return;
+    const g = thumbC.getContext('2d', { willReadFrequently: true });
+    g.drawImage(src, 0, 0, 32, 18);
+    const d = g.getImageData(0, 0, 32, 18).data, cur = new Float32Array(32 * 18);
+    for (let i = 0; i < cur.length; i++) cur[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+    let diff = 999;
+    if (lastThumb) { diff = 0; for (let i = 0; i < cur.length; i++) diff += Math.abs(cur[i] - lastThumb[i]); diff /= cur.length; }
+    if (!(diff > 10 || now - lastFrameSent > 15000)) return;
+    lastThumb = cur;
+    const W = 512, H = Math.round(W * h / w);
+    bigC.width = W; bigC.height = H;
+    bigC.getContext('2d').drawImage(src, 0, 0, W, H);
+    const url = bigC.toDataURL('image/jpeg', 0.55);
+    const id = 'f' + (frameN++), size = 15000, parts = Math.ceil(url.length / size);
+    for (let i = 0; i < parts; i++) sendToPhone({ t: 'frame', id, i, of: parts, changed: diff > 10 && diff < 999, d: url.slice(i * size, (i + 1) * size) });
+    lastFrameSent = now; sentCount++;
+    show('sSent', sentCount + (diff > 10 && diff < 999 ? ' (last one: scene changed)' : ''));
+  } finally { grabbing = false; if (src && src.close) src.close(); }
+}
+</script>
+</body>
+</html>
