@@ -1,0 +1,8 @@
+name = "couch-bro-helper"
+main = "worker.js"
+compatibility_date = "2026-12-05"
+keep_vars = true
+
+[[kv_namespaces]]
+binding = "PAIR"
+id = "9dd333dfdf8a47a78fe95da68585dccf"
