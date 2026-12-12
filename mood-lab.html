@@ -51,7 +51,7 @@
   <div class="row"><button id="talk">Test talking mouth</button><button id="blinkBtn">Blink</button><button id="del">Delete this mood</button></div>
   <div id="sliders"></div>
   <h2>Save and share</h2>
-  <div class="row"><button id="save" class="on">Save this mood</button><button id="reset">Undo unsaved changes</button></div>
+  <div class="row"><button id="save" class="on">Save this mood</button><button id="reset">Undo unsaved changes</button><button id="undoSave">Undo last save</button><span id="undoNote" class="note"></span></div>
   <div class="note">Your moods are saved in this browser. To put them in Couch Bro, tap Copy all moods and paste the text to Claude.</div>
   <div class="row"><button id="copy">Copy all moods</button><span id="copied" class="note"></span></div>
   <textarea id="out" readonly></textarea>
@@ -108,14 +108,30 @@ function syncUI() {
     b.onclick = () => { currentName = n; target = {...BASE, ...moods[n]}; syncUI(); }; $('moods').appendChild(b);
   }
   $('out').value = JSON.stringify(moods, null, 1);
+  $('save').textContent = 'Save over ' + currentName;
+  const u = JSON.parse(localStorage.getItem('cb_moods_undo') || 'null');
+  $('undoSave').disabled = !u; $('undoNote').textContent = u ? 'Brings back ' + u.name + ' as it was before your last save' : '';
 }
+function keepUndo(name) { localStorage.setItem('cb_moods_undo', JSON.stringify({name, had: name in moods, data: moods[name] || null})); }
 function store() { localStorage.setItem('cb_moods', JSON.stringify(moods)); syncUI(); }
 
-$('save').onclick = () => { moods[currentName] = {...target}; store(); };
+$('save').onclick = () => {
+  if (!confirm('Replace the saved "' + currentName + '" mood with what you see now?\n\nTo keep ' + currentName + ', press Cancel and use "Add as new mood" instead.')) return;
+  keepUndo(currentName); moods[currentName] = {...target}; store();
+};
+$('undoSave').onclick = () => {
+  const u = JSON.parse(localStorage.getItem('cb_moods_undo') || 'null'); if (!u) return;
+  if (u.had) moods[u.name] = u.data; else delete moods[u.name];
+  localStorage.removeItem('cb_moods_undo');
+  if (!(currentName in moods)) currentName = Object.keys(moods)[0];
+  if (u.had) currentName = u.name;
+  target = {...BASE, ...moods[currentName]}; store();
+};
 $('reset').onclick = () => { target = {...BASE, ...moods[currentName]}; syncUI(); };
 $('addMood').onclick = () => {
   const n = $('newName').value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'); if (!n) return;
-  moods[n] = {...target}; currentName = n; $('newName').value = ''; store();
+  if (n in moods && !confirm('There is already a mood called "' + n + '". Replace it?')) return;
+  keepUndo(n); moods[n] = {...target}; currentName = n; $('newName').value = ''; store();
 };
 $('del').onclick = () => {
   if (Object.keys(moods).length < 2) return; delete moods[currentName];
