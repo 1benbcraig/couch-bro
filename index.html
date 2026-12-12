@@ -27,6 +27,16 @@
   #menu { z-index: 6; position: fixed; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 70px); right: max(14px, env(safe-area-inset-right)); background: #222; border: 1px solid #444; border-radius: 14px; overflow: hidden; display: none; flex-direction: column; min-width: 200px; }
   #menu button { background: none; color: #eee; border-radius: 0; text-align: left; font-size: 19px; font-weight: 500; padding: 18px 22px; }
   #menu button + button { border-top: 1px solid #444; }
+  /* Sideways phone: menu sits left of the ... button, two columns, scrolls if still too tall */
+  @media (orientation: landscape) and (max-height: 540px) {
+    #menu { bottom: max(10px, env(safe-area-inset-bottom)); right: calc(max(14px, env(safe-area-inset-right)) + 70px);
+      display: none; grid-template-columns: 1fr 1fr; min-width: 0; width: min(520px, calc(100vw - 120px));
+      max-height: calc(100vh - 20px); overflow-y: auto; }
+    #menu[style*="flex"] { display: grid !important; }
+    #menu #version { grid-column: 1 / -1; }
+    #menu button { font-size: 17px; padding: 13px 16px; border-top: 1px solid #444; }
+    #menu button:nth-of-type(even) { border-left: 1px solid #444; }
+  }
   #muteItem.on { color: #f5c542; }
   #styleBtn { background: #333; color: #eee; font-size: 16px; padding: 10px 20px; }
   #styleBtn.dark { background: #5a1f1f; }
@@ -55,7 +65,7 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 13.1 (four new moods: smug, nervous, sad, angry)</div>
+  <div id="version">Version 13.2 (menu fits a sideways phone)</div>
   <button id="watchItem" style="display:none">Pause watching</button>
   <button id="flipItem" style="display:none">Flip eye direction</button>
   <button id="styleItem">Style: After Dark</button>
@@ -79,7 +89,7 @@
 </div>
 
 <div id="panel">
-  <div id="panelVer">Version 13.1 (four new moods: smug, nervous, sad, angry)</div>
+  <div id="panelVer">Version 13.2 (menu fits a sideways phone)</div>
   <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
   <input id="helperUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
   <label for="code">Access code (the word you made up)</label>
@@ -137,7 +147,7 @@ $('brainItem').onclick = () => {
 };
 showBrain();
 
-const VERSION_TEXT = 'Version 13.1 (four new moods: smug, nervous, sad, angry)';
+const VERSION_TEXT = 'Version 13.2 (menu fits a sideways phone)';
 const status = (msg) => { $('status').textContent = msg; console.log('[couchbro]', msg); };
 
 // ---- saved lines: he saves a line when you ask; they go to him at every start ----
@@ -855,7 +865,7 @@ async function startCall(m) {
     const tj = await tr.json().catch(() => ({}));
     if (!tr.ok || !tj.key) throw new Error('Helper said: ' + (tj.error || tr.status));
     callModel = tj.model || 'unknown (old helper)'; callStart = performance.now(); resetMeter();
-    $('version').textContent = 'Version 13.1 (four new moods: smug, nervous, sad, angry) · brain: ' + callModel;
+    $('version').textContent = 'Version 13.2 (menu fits a sideways phone) · brain: ' + callModel;
 
     pc = new RTCPeerConnection();
     pc.ontrack = (e) => {
