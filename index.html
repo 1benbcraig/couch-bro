@@ -55,7 +55,7 @@
 <div id="turn">Turn your phone sideways</div>
 <button id="menuBtn" aria-label="Menu">&#8943;</button>
 <div id="menu">
-  <div id="version">Version 13.0 (answers you every time, faster, no tool names out loud)</div>
+  <div id="version">Version 13.1 (four new moods: smug, nervous, sad, angry)</div>
   <button id="watchItem" style="display:none">Pause watching</button>
   <button id="flipItem" style="display:none">Flip eye direction</button>
   <button id="styleItem">Style: After Dark</button>
@@ -79,7 +79,7 @@
 </div>
 
 <div id="panel">
-  <div id="panelVer">Version 13.0 (answers you every time, faster, no tool names out loud)</div>
+  <div id="panelVer">Version 13.1 (four new moods: smug, nervous, sad, angry)</div>
   <label for="helperUrl">Helper address (your Cloudflare worker, starts with https://)</label>
   <input id="helperUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://couch-bro-helper....workers.dev">
   <label for="code">Access code (the word you made up)</label>
@@ -137,7 +137,7 @@ $('brainItem').onclick = () => {
 };
 showBrain();
 
-const VERSION_TEXT = 'Version 13.0 (answers you every time, faster, no tool names out loud)';
+const VERSION_TEXT = 'Version 13.1 (four new moods: smug, nervous, sad, angry)';
 const status = (msg) => { $('status').textContent = msg; console.log('[couchbro]', msg); };
 
 // ---- saved lines: he saves a line when you ask; they go to him at every start ----
@@ -174,10 +174,14 @@ const audioEl = new Audio(); audioEl.autoplay = true; audioEl.playsInline = true
 // ---- moods (made in the mood lab) ----
 // To add or change a mood: paste the mood lab's "Copy all moods" text over this list.
 const MOODS = {
- "chill": {"eyeSpread":244,"eyeY":159,"eyeW":80,"eyeH":76,"pupil":36,"lid":0.41,"lidTilt":17,"lower":0,"browY":-5,"browTilt":18,"browLen":175,"browThick":10,"mouthW":186,"mouthY":336,"smile":14,"open":5,"skew":-1,"lipLine":3,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
+ "chill": {"eyeSpread":244,"eyeY":136,"eyeW":80,"eyeH":76,"pupil":36,"lid":0.6,"lidTilt":10,"lower":0.14,"browY":-5,"browTilt":-12,"browLen":175,"browThick":10,"mouthW":260,"mouthY":315,"smile":78,"open":26,"skew":5,"lipLine":3,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
  "happy": {"eyeSpread":241,"eyeY":156,"eyeW":83,"eyeH":83,"pupil":45,"lid":0,"lidTilt":-10,"lower":0.15,"browY":-37,"browTilt":-14,"browLen":171,"browThick":10,"mouthW":217,"mouthY":306,"smile":80,"open":66,"skew":25,"lipLine":7,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
  "annoyed": {"eyeSpread":207,"eyeY":162,"eyeW":74,"eyeH":76,"pupil":29,"lid":0.58,"lidTilt":25,"lower":0,"browY":-25,"browTilt":30,"browLen":178,"browThick":10,"mouthW":114,"mouthY":354,"smile":-41,"open":0,"skew":27,"lipLine":2,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
- "surprised": {"eyeSpread":246,"eyeY":173,"eyeW":91,"eyeH":95,"pupil":47,"lid":0,"lidTilt":0,"lower":0,"browY":-33,"browTilt":-7,"browLen":180,"browThick":6,"mouthW":102,"mouthY":349,"smile":-49,"open":90,"skew":-12,"lipLine":4,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"}
+ "surprised": {"eyeSpread":246,"eyeY":173,"eyeW":91,"eyeH":95,"pupil":47,"lid":0,"lidTilt":0,"lower":0,"browY":-33,"browTilt":-7,"browLen":180,"browThick":6,"mouthW":102,"mouthY":349,"smile":-49,"open":90,"skew":-12,"lipLine":4,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
+ "smug": {"eyeSpread":241,"eyeY":144,"eyeW":76,"eyeH":76,"pupil":31,"lid":0.49,"lidTilt":10,"lower":0.74,"browY":-22,"browTilt":-14,"browLen":143,"browThick":10,"mouthW":160,"mouthY":286,"smile":80,"open":23,"skew":16,"lipLine":7,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
+ "nervous": {"eyeSpread":246,"eyeY":173,"eyeW":56,"eyeH":51,"pupil":6,"lid":0,"lidTilt":0,"lower":0,"browY":-42,"browTilt":-18,"browLen":95,"browThick":10,"mouthW":173,"mouthY":349,"smile":-25,"open":32,"skew":-1,"lipLine":7,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
+ "sad": {"eyeSpread":232,"eyeY":162,"eyeW":68,"eyeH":76,"pupil":22,"lid":0.62,"lidTilt":-24,"lower":0.75,"browY":20,"browTilt":-27,"browLen":81,"browThick":10,"mouthW":103,"mouthY":298,"smile":-53,"open":0,"skew":-1,"lipLine":5,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"},
+ "angry": {"eyeSpread":244,"eyeY":159,"eyeW":68,"eyeH":35,"pupil":12,"lid":0.59,"lidTilt":17,"lower":0.79,"browY":-24,"browTilt":40,"browLen":144,"browThick":10,"mouthW":221,"mouthY":343,"smile":-80,"open":21,"skew":1,"lipLine":3,"bg":"#111111","white":"#ffffff","pupilC":"#111111","brow":"#ffffff","mouthC":"#cc3333","lip":"#ffffff"}
 };
 const RESTING = 'chill';
 let mood = RESTING, target = {...MOODS[RESTING]}, shown = {...target};
@@ -425,7 +429,9 @@ const ALL_TOOLS = [{
         type: 'function', name: 'set_mood',
         description: 'Change your face to match how you feel. Use it often, whenever your mood shifts: ' +
           'chill is your resting face, happy for good news and big plays, annoyed for bad calls and dumb takes, ' +
-          'surprised for shocking moments. Change mood and keep talking in the same turn.',
+          'surprised for shocking moments, smug when you called it or someone else got it wrong, nervous for tense close moments, ' +
+          'sad for a tough loss or a sad scene, angry for something truly infuriating (stronger than annoyed). ' +
+          'Change mood and keep talking in the same turn.',
         parameters: { type: 'object', properties: { mood: { type: 'string', enum: Object.keys(MOODS) } }, required: ['mood'] },
       }, {
         type: 'function', name: 'keep_watching',
@@ -849,7 +855,7 @@ async function startCall(m) {
     const tj = await tr.json().catch(() => ({}));
     if (!tr.ok || !tj.key) throw new Error('Helper said: ' + (tj.error || tr.status));
     callModel = tj.model || 'unknown (old helper)'; callStart = performance.now(); resetMeter();
-    $('version').textContent = 'Version 13.0 (answers you every time, faster, no tool names out loud) · brain: ' + callModel;
+    $('version').textContent = 'Version 13.1 (four new moods: smug, nervous, sad, angry) · brain: ' + callModel;
 
     pc = new RTCPeerConnection();
     pc.ontrack = (e) => {
